@@ -1,6 +1,14 @@
 using TMPro;
 using UnityEngine;
 
+/// <summary>
+/// The floating selection panel is RETIRED (ui-spec 13, audit A4-2, D12-1, D14-1, B3-1): it sat on top of the selected
+/// building, could overlap every other panel and demolished on the first click. Everything it showed now lives in the
+/// one inspector bottom-right (<see cref="InspectorUI"/>): title, live state chip, demolish with confirm + refund.
+///
+/// The component stays in the scene (GameBootstrap finds the HUD canvas through it), keeps its serialized references
+/// and simply keeps its old panel hidden.
+/// </summary>
 [DefaultExecutionOrder(100)]
 public class BuildingSelectionUI : MonoBehaviour
 {
@@ -10,53 +18,21 @@ public class BuildingSelectionUI : MonoBehaviour
     [SerializeField] private RectTransform panel;
     [SerializeField] private TMP_Text infoText;
 
-    [SerializeField] private Vector3 worldOffset =
-        new Vector3(0f, 3f, 0f);
-
-    private void Start()
+    private void Awake()
     {
-        panel.gameObject.SetActive(false);
+        InspectorUI.Ensure();
+        HidePanel();
     }
 
-    private void LateUpdate()
+    private void Start() => HidePanel();
+
+    private void LateUpdate() => HidePanel();
+
+    private void HidePanel()
     {
-        Building building = selection.SelectedBuilding;
-
-        if (building == null)
-        {
-            panel.gameObject.SetActive(false);
-            return;
-        }
-
-        Vector3 worldPosition =
-            building.GetUIAnchorPosition() + worldOffset;
-
-        Vector3 screenPosition =
-            viewCamera.WorldToScreenPoint(worldPosition);
-
-        // Gebäude hinter der Kamera: Panel ausblenden.
-        if (screenPosition.z <= 0f)
-        {
-            panel.gameObject.SetActive(false);
-            return;
-        }
-
-        panel.gameObject.SetActive(true);
-
-        infoText.text =
-            $"{building.Description} · Level {building.Level}";
-
-        RectTransformUtility.ScreenPointToLocalPointInRectangle(
-            canvasRect,
-            screenPosition,
-            null,
-            out Vector2 localPosition
-        );
-
-        panel.localPosition = new Vector3(
-            localPosition.x,
-            localPosition.y,
-            0f
-        );
+        if (panel != null && panel.gameObject.activeSelf) panel.gameObject.SetActive(false);
     }
+
+    /// <summary>Player-facing building name, same numbering as every other view ("Pen 2", "Butcher 1").</summary>
+    public static string DisplayName(Building building) => InspectorNames.Of(building);
 }

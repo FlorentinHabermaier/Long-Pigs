@@ -57,11 +57,6 @@ public class BuildingPreview : MonoBehaviour
         SetPreviewMaterial(State);
     }
 
-    public void Rotate(int rotationStep)
-    {
-        BuildingModel.Rotate(rotationStep);
-    }
-
     private void SetPreviewMaterial(BuildingPreviewState newState)
     {
         Material previewMat =

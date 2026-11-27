@@ -8,6 +8,40 @@ public class BuildingGrid : MonoBehaviour
 
     private BuildingGridCell[,] grid;
 
+    /// <summary>Grid size in cells (x).</summary>
+    public int Width => width;
+    /// <summary>Grid size in cells (z).</summary>
+    public int Height => height;
+
+    /// <summary>True when the cell exists and holds no building.</summary>
+    public bool IsCellFree(int x, int y) =>
+        grid != null && x >= 0 && x < width && y >= 0 && y < height && grid[x, y].IsEmpty();
+
+    /// <summary>World-space centre of a grid cell (y = grid height).</summary>
+    public Vector3 CellToWorldCenter(int x, int y) =>
+        transform.position + new Vector3((x + 0.5f) * BuildingSystem.CellSize, 0f, (y + 0.5f) * BuildingSystem.CellSize);
+
+    /// <summary>True when the cell lies inside the grid.</summary>
+    public bool IsInside(Vector2Int cell) => cell.x >= 0 && cell.x < width && cell.y >= 0 && cell.y < height;
+
+    /// <summary>Grid cell (x, z index) that contains a world position. May lie outside the grid.</summary>
+    public Vector2Int WorldToCell(Vector3 worldPosition)
+    {
+        (int x, int y) = WorldToGridPosition(worldPosition);
+        return new Vector2Int(x, y);
+    }
+
+    /// <summary>World-space centre of a grid cell (y = grid height).</summary>
+    public Vector3 CellToWorldCenter(Vector2Int cell) => CellToWorldCenter(cell.x, cell.y);
+
+    /// <summary>The building occupying a cell, or null (empty or outside the grid).</summary>
+    public Building GetBuildingAt(Vector2Int cell)
+    {
+        if (grid == null || !IsInside(cell)) return null;
+        Building b = grid[cell.x, cell.y].Building;
+        return b != null ? b : null; // normalise destroyed objects
+    }
+
     private void Awake()
     {
         grid = new BuildingGridCell[width, height];
@@ -35,6 +69,19 @@ public class BuildingGrid : MonoBehaviour
             grid[x, y].SetBuilding(building);
         }
         return true;
+    }
+
+    public void RemoveBuilding(Building building)
+    {
+        if (grid == null || building == null)
+        {
+            return;
+        }
+
+        foreach (BuildingGridCell cell in grid)
+        {
+            cell.ClearIfOccupiedBy(building);
+        }
     }
 
     public bool CanBuild(List<Vector3> allBuildingPositions)
@@ -88,6 +135,9 @@ public class BuildingGridCell
 {
     private Building building;
 
+    /// <summary>The building on this cell (null when empty).</summary>
+    public Building Building => building;
+
     public void SetBuilding(Building building)
     {
         this.building = building;
@@ -96,5 +146,13 @@ public class BuildingGridCell
     public bool IsEmpty()
     {
         return building == null;
+    }
+
+    public void ClearIfOccupiedBy(Building target)
+    {
+        if (building == target)
+        {
+            building = null;
+        }
     }
 }
