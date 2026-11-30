@@ -48,9 +48,10 @@ Die Plant auf **Auto** stellen: Sie produziert dann, was offene Aufträge brauch
 - Wenn es doch hängt, bitte die Console-Ausgabe kopieren (Zeilen mit `[PauseWatchdog]`, `[CrisisUI]`, `[InputGate]`).
 
 ## Bekannte offene Punkte
-- **Balance:**
-  - Ein „grausamer“ Spieler mit voller Automatisierung wird laut Simulation in ~81 % der Läufe befördert (Ziel 55–70 %). Akt 3 ist also etwas zu leicht.
-  - Hohe Belegung im Gehege lohnt sich kaum mehr als 9 pro Gehege.
+- **Balance (Stand FIX3):**
+  - Akt 3 hat jetzt 115 s Frist (etwa 6 s Luft beim schwersten Auftragspaar), die 2. Plant kostet ab $1000.
+  - Gute Spieler werden laut Simulation in 70–75 % der Läufe befördert (Ziel 55–70 %), Einsteiger in ~17 %.
+  - Die unabhängige Prüfer-Simulation sieht Einsteiger in Q2 öfter pleite gehen. Bitte darauf achten: Wird das Geld zu Beginn von Q2 knapp?
 - **Bänder:** Laufen zwei Bänder in eines zusammen, kann eine Seite dauerhaft leer ausgehen. Ein geschlossener Band-Ring wird nicht als Fehler erkannt.
 - **Menüs:**
   - Während einer Krise oder auf dem End-Screen gibt es keinen Weg ins Pausenmenü oder zum Beenden.

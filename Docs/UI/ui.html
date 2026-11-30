@@ -1,0 +1,930 @@
+<!doctype html>
+<!--
+  LONG PIGS - UI TARGET-DESIGN MOCK (ui.html + ui.css)
+  ====================================================
+  What this is
+    The TARGET DESIGN of the Unity UI, built from the playtest feedback dated 2026-11-28. It is a design mock,
+    NOT a mirror of the C# any more: the C# (Assets/00_Scripts/UI, UI/Inspectors, Bootstrap/GameBootstrap.cs,
+    Corporate/TutorialDirector.cs) still shows the old UI and gets changed later, separately.
+    The frozen mirror of the code as it was before the feedback is ui-v1.html / ui-v1.css (do not edit those).
+    Every element that differs from the code carries class "changed" (toolbar: "highlight changes vs code"
+    outlines them in magenta). Elements without "changed" are meant to stay as they are in the code.
+    data-src still points at the C# file/line that has to change (or "design:new" for elements with no code yet).
+
+  Playtest feedback applied (2026-11-28)
+    - Pen inspector shows the herd as size classes S / M / L instead of one row per resident.
+    - Build bar replaced by one "Build" button [B] that opens the build menu as a panel.
+    - No money-per-minute anywhere. Short end screen (verdict, 3 numbers, buttons; no body count block).
+    - Products, stock and order needs are icons with counts. Order cards: icon + delivered/needed, reward,
+      timer bar, accept/decline only. Empty order slot look ("No orders right now").
+    - Alert feed and alert log removed; big banners announce important events instead.
+    - Assistant "Marbles" replaced by the butcher "Master Eber": slides in from the right edge when there is
+      something new to explain, then leaves. His bubble sits on the right, below the orders column.
+    - Renames: code "Butcher" = Slaughterhouse, code "Processing Plant" = Butcher. Ids/classes keep the code
+      names; data-name carries the new name. Shipping Dock kept but flagged as an open team question.
+    - Tutorial: Master Eber intro, then place Pig Pen, Feed Store, Slaughterhouse. One order slot in the
+      tutorial, two afterwards.
+    - No seasons / quarters / act memo, no breaches / strikes, feed is bought by hand (Normal / Pro Max only).
+    - Bug fix shown: order timers start full when an order arrives; order cards never overlap.
+    - New main menu; minimal centred pause menu (Resume, Restart, Settings, Main Menu, Quit).
+
+  How to use it
+    Open ui.html in a browser (no server needed). Toolbar, left to right:
+    - Resolution: physical screen presets. The stage re-lays every canvas with the CanvasScaler rule
+      (ScaleWithScreenSize, match 0.5) and the same anchors, so overlaps you see are the real ones.
+    - UI scale: the settings value (90-125 %). It changes the UIRoot, CrisisCanvas and MainMenuCanvas reference
+      resolution (1920x1080 / scale). The EndScreenCanvas ignores it.
+    - Act: colour tool only (brand colour + act-2+ radius reduction). There is no season / quarter text in the UI.
+    - State: every screen state. Prev / Next or the [ and ] keys step through them.
+    - Outline all rects: thin cyan outline on every element; dashed orange = element marked "unknown"
+      (open point; hover shows the question).
+    - Highlight overlaps: JS intersects the rects of all visible top-level panels ([data-tl]); overlapping
+      panels get a red outline, intersections are filled red, and the pairs are listed under the toolbar.
+      Panels on the modal / tooltip canvases (LayerModal, LayerTooltip, CrisisCanvas, EndScreenCanvas,
+      MainMenuCanvas) cover the HUD by design and are only compared with panels of the same canvas.
+      It re-runs after slide-in animations have finished.
+    - Approx icons: dashed outline on every icon (procedural SDF sprites in C#, SVG approximations here).
+    - Highlight changes vs code: magenta outline on every element with class "changed".
+    Hover any element: a label shows its object name and data-src.
+    Colours, sizes and fonts are CSS custom properties in :root of ui.css, named after the UITheme tokens.
+
+  Canvases
+    UIRoot (layers WorldMarkers 5, HUD 10, Panels 20, Modal 100, Tooltip 250), CrisisCanvas (500),
+    EndScreenCanvas (900, no UI scale), MainMenuCanvas (950, new).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Long Pigs UI Target Design</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="dbg-hoverlabel">
+
+<div id="toolbar">
+  <fieldset><legend>Resolution</legend>
+    <button data-res="1920x1080" class="on">1920x1080</button>
+    <button data-res="1280x720">1280x720</button>
+    <button data-res="2560x1080">2560x1080 21:9</button>
+    <button data-res="1366x768">1366x768</button>
+  </fieldset>
+  <fieldset><legend>UI scale</legend>
+    <input id="uiScale" type="range" min="90" max="125" step="5" value="100"><span id="uiScaleVal">100 %</span>
+  </fieldset>
+  <fieldset><legend>Act (colour only)</legend>
+    <button data-act="1" class="on">1</button><button data-act="2">2</button><button data-act="3">3</button>
+  </fieldset>
+  <fieldset><legend>State</legend>
+    <button id="prevState">&lt;</button>
+    <select id="statePick">
+      <optgroup label="Menus">
+        <option value="mainmenu">Main menu</option>
+      </optgroup>
+      <optgroup label="Tutorial (1 order slot)">
+        <option value="tut-intro">Tutorial a: Master Eber introduces himself (empty order slot)</option>
+        <option value="tut-pen">Tutorial b: place a Pig Pen</option>
+        <option value="tut-feed">Tutorial c: place a Feed Store</option>
+        <option value="tut-slaughter">Tutorial d: place a Slaughterhouse</option>
+      </optgroup>
+      <optgroup label="HUD">
+        <option value="hud">Default HUD (build menu closed, 1 empty order slot)</option>
+        <option value="eber">Master Eber slides in (something new)</option>
+        <option value="banner-bad">Big alert: Pen 2 is out of feed (+ feed chip confirm)</option>
+        <option value="banner-good">Big alert: Order complete +$160</option>
+        <option value="build-open">Build menu open (tile tooltip, unaffordable tile)</option>
+        <option value="build-placing">Build: placing conveyor</option>
+      </optgroup>
+      <optgroup label="Orders">
+        <option value="order-new">New orders (timers start full)</option>
+        <option value="order-accepted">Accepted, partly delivered</option>
+        <option value="order-urgent">Near deadline</option>
+        <option value="order-empty">No orders right now (both slots empty)</option>
+      </optgroup>
+      <optgroup label="Inspector">
+        <option value="insp-pen">Pen (size classes S / M / L)</option>
+        <option value="insp-slaughterhouse">Slaughterhouse (code: Butcher)</option>
+        <option value="insp-butcher">Butcher (code: Processing Plant)</option>
+        <option value="insp-feed">Feed Store (Normal / Pro Max)</option>
+        <option value="insp-dock">Shipping Dock (open question)</option>
+        <option value="insp-belt">Conveyor Belt</option>
+        <option value="insp-confirm">Demolish confirm popover</option>
+      </optgroup>
+      <optgroup label="Modals">
+        <option value="crisis">Crisis memo + PAUSED</option>
+        <option value="crisis-chosen">Crisis memo: option chosen</option>
+        <option value="help">Help overlay (H)</option>
+        <option value="pause">Pause menu</option>
+        <option value="pause-confirm">Pause menu: confirm restart</option>
+        <option value="pause-settings">Pause menu: settings</option>
+      </optgroup>
+      <optgroup label="End">
+        <option value="end-fired">End screen: bankrupt (fired)</option>
+        <option value="end-promoted">End screen: promoted</option>
+      </optgroup>
+    </select>
+    <button id="nextState">&gt;</button>
+  </fieldset>
+  <fieldset><legend>Debug</legend>
+    <label><input type="checkbox" id="optOutline"> outline all rects</label>
+    <label><input type="checkbox" id="optOverlap"> highlight overlaps</label>
+    <label><input type="checkbox" id="optIcons"> approx icons</label>
+    <label><input type="checkbox" id="optChanged"> highlight changes vs code</label>
+  </fieldset>
+  <span id="readout"></span>
+  <div id="ovlList"></div>
+</div>
+
+<div id="viewport"><div id="stageWrap"><div id="stage" data-act="1">
+
+<!-- ======================= PLACEHOLDER WORLD (3D scene, not UI) ======================= -->
+<div id="world" class="fullscreen">
+  <div class="wbld" id="wPen" data-hide="tut-intro tut-pen" style="left:22%;top:48%;width:16%;height:22%">Pen 1</div>
+  <div class="wbld changed" data-hide="tut-intro tut-pen tut-feed tut-slaughter" style="left:44%;top:40%;width:9%;height:13%">Slaughterhouse 1</div>
+  <div class="wbld changed" data-hide="tut-intro tut-pen tut-feed tut-slaughter" style="left:58%;top:36%;width:13%;height:13%">Butcher 1</div>
+  <div class="wbld" data-hide="tut-intro tut-pen tut-feed" style="left:30%;top:76%;width:8%;height:12%">Feed Store</div>
+  <div class="wbld" data-hide="tut-intro tut-pen tut-feed tut-slaughter" style="left:60%;top:62%;width:9%;height:13%">Shipping Dock</div>
+  <div class="wbld" data-show="banner-bad" style="left:8%;top:30%;width:13%;height:16%">Pen 2</div>
+  <div class="wbelt" data-hide="tut-intro tut-pen tut-feed tut-slaughter" style="left:38%;top:52%;width:6%"></div>
+  <div class="wbelt" data-hide="tut-intro tut-pen tut-feed tut-slaughter" style="left:53%;top:44%;width:5%"></div>
+  <div class="wghost" data-show="build-placing" style="left:64%;top:49.5%;width:0.8%;height:12.5%"></div>
+  <div class="wghost bld" data-show="tut-pen" style="left:22%;top:48%;width:16%;height:22%">Pig Pen</div>
+  <div class="wghost bld" data-show="tut-feed" style="left:30%;top:76%;width:8%;height:12%">Feed Store</div>
+  <div class="wghost bld" data-show="tut-slaughter" style="left:44%;top:40%;width:9%;height:13%">Slaughterhouse</div>
+</div>
+
+<!-- ======================= UIRoot canvas (UITheme.cs:2010) ======================= -->
+<div id="UIRoot" class="canvas" data-src="UITheme.cs:2010">
+
+<!-- ---------- Layer WorldMarkers (sort 5) ---------- -->
+<div class="layer" id="LayerWorldMarkers" style="z-index:5" data-src="UITheme.cs:2033">
+  <div class="Badge" data-hide="tut-intro tut-pen tut-feed tut-slaughter" data-name="Badge Pen 1" data-src="BuildingBadges.cs:101" style="left:30%;top:47%">
+    <div class="Ring" style="background:conic-gradient(var(--Ok) 0 100%, transparent 0)" data-src="BuildingBadges.cs:110"></div>
+    <div class="Plate" data-src="BuildingBadges.cs:115"><i class="ic i32 cOk" data-ic="Check"></i></div>
+    <i class="ic abs Corner" data-ic="Automated" data-src="BuildingBadges.cs:125"></i>
+    <div class="Count" data-src="BuildingBadges.cs:130">2</div>
+  </div>
+  <div class="Badge" data-hide="tut-intro tut-pen tut-feed tut-slaughter" data-name="Badge Slaughterhouse 1 (code: Butcher)" data-src="BuildingBadges.cs:101" style="left:48.5%;top:39%">
+    <div class="Plate"><i class="ic i32 cWarn" data-ic="Blocked"></i></div>
+  </div>
+  <div class="Badge" data-hide="tut-intro tut-pen tut-feed tut-slaughter" data-name="Badge Butcher 1 (code: Plant)" data-src="BuildingBadges.cs:101" style="left:64.5%;top:35%">
+    <div class="Ring" style="background:conic-gradient(var(--Info) 0 62%, transparent 0)"></div>
+    <div class="Plate"><i class="ic i32 cInfo" data-ic="Gear"></i></div>
+    <i class="ic abs Corner" data-ic="Automated"></i>
+  </div>
+  <div class="Badge" data-hide="tut-intro tut-pen tut-feed tut-slaughter" data-name="Badge Dock 1" data-src="BuildingBadges.cs:101" style="left:64.5%;top:61%">
+    <div class="Plate"><i class="ic i32 cDim" data-ic="Idle"></i></div>
+    <i class="ic abs Corner" data-ic="Automated"></i>
+  </div>
+  <div class="Badge" data-show="banner-bad" data-name="Badge Pen 2 (out of feed)" data-src="BuildingBadges.cs:101" style="left:15%;top:30%">
+    <div class="Plate"><i class="ic i32 cBad" data-ic="Starving"></i></div>
+  </div>
+  <!-- Tutorial pins: one per placement step, on the ghost footprint -->
+  <div class="Pin changed" data-show="tut-pen" data-name="TutorialPin (Pig Pen)" data-src="TutorialDirector.cs:1265" style="left:30%;top:46%">
+    <div class="Stem"></div><div class="Tip"></div><div class="PBox">Place here</div>
+  </div>
+  <div class="Pin changed" data-show="tut-feed" data-name="TutorialPin (Feed Store)" data-src="TutorialDirector.cs:1265" style="left:34%;top:74%">
+    <div class="Stem"></div><div class="Tip"></div><div class="PBox">Place here</div>
+  </div>
+  <div class="Pin changed" data-show="tut-slaughter" data-name="TutorialPin (Slaughterhouse)" data-src="TutorialDirector.cs:1265" style="left:48.5%;top:38%">
+    <div class="Stem"></div><div class="Tip"></div><div class="PBox">Place here</div>
+  </div>
+</div>
+
+<!-- ---------- Layer HUD (sort 10) ---------- -->
+<div class="layer" id="LayerHUD" style="z-index:10" data-src="UITheme.cs:2033">
+
+  <!-- Status bar: ResourceUI.cs:744. Changed: icons + counts only, no $/min, 2 feeds, run clock without season text, no breaches. -->
+  <div id="StatusBar" data-tl data-tl-group="topbar" data-src="ResourceUI.cs:748">
+    <div class="BottomLine" data-src="ResourceUI.cs:757"></div>
+    <div id="sbGroups" data-src="ResourceUI.cs:769">
+      <div class="grp Budget changed" style="left:16px;width:180px" data-name="Budget (no $/min)" data-src="ResourceUI.cs:775">
+        <i class="ic abs CoinIcon cBrand" data-ic="Coin" style="left:10px;top:10px;width:28px;height:28px" data-src="ResourceUI.cs:776"></i>
+        <span class="L MoneyValue b s26 mono" style="left:46px;top:0;width:126px;height:48px;line-height:48px" data-src="ResourceUI.cs:778">$1,240</span>
+      </div>
+      <div class="grp Products changed" style="left:208px;width:366px" data-name="Products (icons + counts)" data-src="ResourceUI.cs:787">
+        <div class="pchip" style="left:6px" data-name="ProductChip Fresh Cuts" data-src="ResourceUI.cs:850"><i class="ic abs" data-ic="FreshCuts" style="left:8px;top:6px"></i><span class="L b s20 mono" style="left:38px;width:42px;height:36px;line-height:36px">12</span></div>
+        <div class="pchip" style="left:96px" data-name="ProductChip Mince" data-src="ResourceUI.cs:850"><i class="ic abs" data-ic="Mince" style="left:8px;top:6px"></i><span class="L b s20 mono" style="left:38px;width:42px;height:36px;line-height:36px">4</span></div>
+        <div class="pchip zero" style="left:186px" data-name="ProductChip Premium Fillet" data-src="ResourceUI.cs:850"><i class="ic abs" data-ic="Fillet" style="left:8px;top:6px"></i><span class="L b s20 mono" style="left:38px;width:42px;height:36px;line-height:36px">0</span></div>
+        <div class="pchip" style="left:276px" data-name="ProductChip Sunny Sausages" data-src="ResourceUI.cs:850"><i class="ic abs" data-ic="Sausage" style="left:8px;top:6px"></i><span class="L b s20 mono" style="left:38px;width:42px;height:36px;line-height:36px">124</span></div>
+      </div>
+      <div class="grp Feed changed" style="left:586px;width:210px" data-name="Feed (Normal / Pro Max, bought by hand)" data-src="ResourceUI.cs:794">
+        <div class="fchip low" style="left:6px" data-name="FeedChip Normal (low)" data-src="ResourceUI.cs:836"><i class="ic abs cWarn" data-ic="Sack" style="left:8px;top:6px"></i><span class="L b s20 mono cWarn" style="left:38px;width:52px;height:36px;line-height:36px">8</span>
+          <div class="FeedConfirm" data-show="banner-bad" data-src="ResourceUI.cs:572">Buy 5 Normal for $50? Click again</div></div>
+        <div class="fchip" style="left:108px" data-name="FeedChip Pro Max" data-src="ResourceUI.cs:836"><i class="ic abs cBrand" data-ic="SackPro" style="left:8px;top:6px"></i><span class="L b s20 mono" style="left:38px;width:52px;height:36px;line-height:36px">0</span></div>
+      </div>
+      <div class="grp Goal changed" style="left:808px;width:300px" data-name="Run clock (no season / quarter text)" data-src="ResourceUI.cs:800">
+        <i class="ic abs cDim" data-ic="Clock" style="left:10px;top:12px"></i>
+        <div class="pb abs RunProgress" style="left:44px;top:20px;width:140px" data-src="ResourceUI.cs:804"><b style="width:41%;background:var(--Brand)"></b></div>
+        <span class="L ClockLine b s18 mono" style="left:194px;top:0;width:100px;height:48px;line-height:48px" data-src="ResourceUI.cs:806">8:12 / 20:00</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Status floaters: ResourceUI.cs:701 -->
+  <span class="L Floater b s20 cOk c" data-show="banner-good" style="left:40px;top:66px;width:160px;height:26px" data-src="ResourceUI.cs:701">+$160</span>
+
+  <!-- Time controls: GameSpeedUI.cs:255 -->
+  <div id="TimeControls" data-tl data-tl-group="topbar" data-src="GameSpeedUI.cs:255">
+    <div class="btn iconbtn PauseBtn" data-hide="help pause pause-confirm pause-settings" data-src="GameSpeedUI.cs:259"><i class="ic" data-ic="Pause"></i></div>
+    <div class="btn iconbtn PauseBtn paused" data-show="help pause pause-confirm pause-settings" data-src="GameSpeedUI.cs:209"><i class="ic" data-ic="Play"></i></div>
+    <div class="btn sel Speed1x" data-hide="help pause pause-confirm pause-settings" data-src="GameSpeedUI.cs:260">1x</div>
+    <div class="btn Speed1x" data-show="help pause pause-confirm pause-settings" data-src="GameSpeedUI.cs:260">1x</div>
+    <div class="btn Speed2x" data-src="GameSpeedUI.cs:265">2x</div>
+    <div class="btn Speed3x" data-src="GameSpeedUI.cs:270">3x</div>
+    <div class="btn iconbtn ghost HelpBtn" data-src="GameSpeedUI.cs:275"><i class="ic" data-ic="Info"></i></div>
+  </div>
+
+  <!-- Action row: Build button (replaces the build bar) + Collect all + Restock all. BuildMenuUI.cs:368 -->
+  <div class="btn bigbtn BuildBtn changed" data-tl data-hide="build-open build-placing tut-pen tut-feed tut-slaughter" style="left:16px;top:80px" data-name="BuildButton (closed)" data-src="BuildMenuUI.cs:371">
+    <i class="ic" data-ic="Hammer"></i><span class="lbl">Build</span><span class="hk">B</span></div>
+  <div class="btn bigbtn BuildBtn sel changed" data-tl data-show="build-open build-placing tut-pen tut-feed tut-slaughter" style="left:16px;top:80px" data-name="BuildButton (open)" data-src="BuildMenuUI.cs:371">
+    <i class="ic" data-ic="Hammer"></i><span class="lbl">Build</span><span class="hk">B</span></div>
+  <div class="btn bigbtn CollectAll changed" data-tl style="left:144px;top:80px" data-src="BuildMenuUI.cs:416">
+    <i class="ic" data-ic="FreshCuts"></i><span class="lbl">Collect</span><span class="hk">C</span><span class="WaitBadge" data-src="BuildMenuUI.cs:425">6</span></div>
+  <div class="btn bigbtn RestockAll changed" data-tl style="left:272px;top:80px" data-name="RestockAll (pens: units)" data-src="BuildMenuUI.cs:436">
+    <i class="ic" data-ic="Unit"></i><span class="lbl">Restock</span><span class="hk">N</span></div>
+
+  <!-- Tutorial "Next step" note: TutorialDirector.cs:1223 (only during the tutorial placement steps) -->
+  <div class="note changed" id="TutorialNote" data-tl data-show="tut-pen tut-feed tut-slaughter" data-src="TutorialDirector.cs:1223">
+    <div class="accent" data-src="TutorialDirector.cs:1231"></div>
+    <div class="step" data-src="TutorialDirector.cs:1239"><span data-show="tut-pen">STEP 1/3</span><span data-show="tut-feed">STEP 2/3</span><span data-show="tut-slaughter">STEP 3/3</span></div>
+    <div class="hint" data-src="TutorialDirector.cs:1255">
+      <span data-show="tut-pen">Place a <b>Pig Pen</b>.</span>
+      <span data-show="tut-feed">Place a <b>Feed Store</b>.</span>
+      <span data-show="tut-slaughter">Place a <b>Slaughterhouse</b>.</span>
+    </div>
+  </div>
+
+  <!-- Big alert banner (replaces the alert feed + alert log). Shown briefly, then fades. -->
+  <div class="Banner bad changed" data-tl data-show="banner-bad" data-name="BigAlert (bad)" data-src="design:new">
+    <div class="accent"></div><i class="ic i40 cBad" data-ic="Starving"></i>
+    <div class="vs" style="gap:2px"><div class="bt">Pen 2 is out of feed</div><div class="bs">Buy feed: click a feed chip or open the Feed Store</div></div>
+    <div class="life"><b></b></div>
+  </div>
+  <div class="Banner good changed" data-tl data-show="banner-good" data-name="BigAlert (good)" data-src="design:new">
+    <div class="accent"></div><i class="ic i40 cOk" data-ic="Check"></i>
+    <div class="vs" style="gap:2px"><div class="bt">Order complete <span class="cOk">+$160</span></div><div class="bs"><i class="ic i20" data-ic="FreshCuts"></i> 4 / 4 delivered</div></div>
+    <div class="life"><b></b></div>
+  </div>
+
+  <!-- Orders column: OrderUI.cs:863. Changed: no client/memo/stakes text, icon + delivered/needed, timer bar starts full. -->
+  <div class="pdark changed" id="OrdersColumn" data-tl data-src="OrderUI.cs:870">
+    <span class="L b s20" style="left:12px;top:0;width:150px;height:40px;line-height:40px" data-src="OrderUI.cs:875">ORDERS</span>
+    <div class="btn abs DeliverAll" data-hide="tut-intro tut-pen tut-feed tut-slaughter" style="right:8px;top:4px;width:136px;height:32px;min-width:0" data-src="OrderUI.cs:891"><i class="ic i20" data-ic="Truck"></i><span class="lbl">Deliver</span><span class="hk">V</span></div>
+
+    <!-- Slot 0 -->
+    <div class="card empty OrderCard0" data-show="tut-intro order-empty" data-name="OrderCard0 (empty slot)" style="top:40px" data-src="OrderUI.cs:903">
+      <div class="emptyLbl" data-src="OrderUI.cs:920"><i class="ic i32" data-ic="Clock"></i><span>No orders right now</span><span class="s16 cOff">Waiting for Corporate</span></div>
+    </div>
+    <div class="card offered OrderCard0" data-show="hud eber banner-bad build-open build-placing order-new tut-pen tut-feed tut-slaughter insp-pen insp-slaughterhouse insp-butcher insp-feed insp-dock insp-belt insp-confirm crisis crisis-chosen help pause pause-confirm pause-settings" data-name="OrderCard0 (new, timer full)" style="top:40px" data-src="OrderUI.cs:903">
+      <i class="ic abs i32" data-ic="FreshCuts" style="left:12px;top:10px" data-src="OrderUI.cs:930"></i>
+      <span class="L b s24 mono" style="left:52px;top:10px;width:120px;height:32px;line-height:32px" data-src="OrderUI.cs:932">0 / 3</span>
+      <span class="L b s24 r" style="left:180px;top:10px;width:132px;height:32px;line-height:32px;color:var(--OrderReward)" data-src="OrderUI.cs:934">$120</span>
+      <div class="dbar" data-name="Timer bar (starts full)" data-src="OrderUI.cs:965"><b style="width:100%"></b></div>
+      <span class="L b s18 r mono tleft" data-src="OrderUI.cs:978">3:00</span>
+      <div class="btn primary abs Accept" style="left:12px;top:76px;width:196px" data-src="OrderUI.cs:984"><i class="ic" data-ic="Check"></i><span class="lbl">Accept</span></div>
+      <div class="btn abs Decline" data-hide="tut-pen tut-feed tut-slaughter" style="left:216px;top:76px;width:96px;min-width:0" data-src="OrderUI.cs:987"><span class="lbl">Decline</span></div>
+    </div>
+    <div class="card OrderCard0" data-show="order-accepted" data-name="OrderCard0 (accepted)" style="top:40px" data-src="OrderUI.cs:903">
+      <i class="ic abs i32" data-ic="Mince" style="left:12px;top:10px"></i>
+      <span class="L b s24 mono" style="left:52px;top:10px;width:120px;height:32px;line-height:32px">4 / 6</span>
+      <span class="L b s24 r" style="left:180px;top:10px;width:132px;height:32px;line-height:32px;color:var(--OrderReward)">$240</span>
+      <div class="dbar"><b style="width:62%"></b></div>
+      <span class="L b s18 r mono tleft">1:23</span>
+      <div class="btn abs Deliver" style="left:12px;top:76px;width:300px" data-src="OrderUI.cs:991"><i class="ic" data-ic="Truck"></i><span class="lbl">Deliver</span><i class="ic i20" data-ic="Mince"></i><span class="lbl">2</span></div>
+    </div>
+    <div class="card OrderCard0" data-show="order-urgent" data-name="OrderCard0 (near deadline)" style="top:40px" data-src="OrderUI.cs:903">
+      <div class="outline pulse" data-src="OrderUI.cs:912"></div>
+      <i class="ic abs i32" data-ic="Sausage" style="left:12px;top:10px"></i>
+      <span class="L b s24 mono" style="left:52px;top:10px;width:120px;height:32px;line-height:32px">5 / 6</span>
+      <span class="L b s24 r" style="left:180px;top:10px;width:132px;height:32px;line-height:32px;color:var(--OrderReward)">$1,240</span>
+      <div class="dbar"><b style="width:8%;background:var(--BadInk)"></b></div>
+      <span class="L b s18 r mono tleft cBadInk">0:08</span>
+      <div class="btn abs Deliver" style="left:12px;top:76px;width:300px"><i class="ic" data-ic="Truck"></i><span class="lbl">Deliver</span><i class="ic i20" data-ic="Sausage"></i><span class="lbl">1</span></div>
+    </div>
+    <div class="card empty OrderCard0" data-show="banner-good" data-name="OrderCard0 (just completed, slot empty)" style="top:40px" data-src="OrderUI.cs:903">
+      <div class="emptyLbl"><i class="ic i32 cOk" data-ic="Check"></i><span>Completed</span><span class="s16 cOff">Next order soon</span></div>
+    </div>
+
+    <!-- Slot 1 (not shown in the tutorial: one slot only) -->
+    <div class="card empty OrderCard1" data-show="hud eber banner-bad banner-good build-open build-placing order-empty insp-pen insp-slaughterhouse insp-butcher insp-feed insp-dock insp-belt insp-confirm crisis crisis-chosen help pause pause-confirm pause-settings" data-name="OrderCard1 (empty slot)" style="top:172px" data-src="OrderUI.cs:903">
+      <div class="emptyLbl" data-src="OrderUI.cs:920"><i class="ic i32" data-ic="Clock"></i><span>No orders right now</span><span class="s16 cOff">Waiting for Corporate</span></div>
+    </div>
+    <div class="card offered OrderCard1" data-show="order-new" data-name="OrderCard1 (new, timer full)" style="top:172px" data-src="OrderUI.cs:903">
+      <i class="ic abs i32" data-ic="Mince" style="left:12px;top:10px"></i>
+      <span class="L b s24 mono" style="left:52px;top:10px;width:120px;height:32px;line-height:32px">0 / 6</span>
+      <span class="L b s24 r" style="left:180px;top:10px;width:132px;height:32px;line-height:32px;color:var(--OrderReward)">$240</span>
+      <div class="dbar" data-name="Timer bar (starts full)"><b style="width:100%"></b></div>
+      <span class="L b s18 r mono tleft">2:40</span>
+      <div class="btn primary abs Accept" style="left:12px;top:76px;width:196px"><i class="ic" data-ic="Check"></i><span class="lbl">Accept</span></div>
+      <div class="btn abs Decline" style="left:216px;top:76px;width:96px;min-width:0"><span class="lbl">Decline</span></div>
+    </div>
+    <div class="card OrderCard1" data-show="order-accepted order-urgent" data-name="OrderCard1 (accepted, nothing in stock)" style="top:172px" data-src="OrderUI.cs:903">
+      <i class="ic abs i32" data-ic="Fillet" style="left:12px;top:10px"></i>
+      <span class="L b s24 mono" style="left:52px;top:10px;width:120px;height:32px;line-height:32px">0 / 10</span>
+      <span class="L b s24 r" style="left:180px;top:10px;width:132px;height:32px;line-height:32px;color:var(--OrderReward)">$420</span>
+      <div class="dbar"><b style="width:40%"></b></div>
+      <span class="L b s18 r mono tleft">2:05</span>
+      <div class="btn abs Deliver dis" style="left:12px;top:76px;width:300px"><i class="ic" data-ic="Truck"></i><span class="lbl">Deliver</span><i class="ic i20" data-ic="Fillet"></i><span class="lbl">0</span></div>
+    </div>
+  </div>
+
+  <!-- Master Eber (replaces Marbles; code still MarblesUI.cs). Off screen by default; slides in from the RIGHT edge,
+       explains, leaves. Sits below the orders column so it never covers the order cards. -->
+  <div id="MasterEber" class="changed" data-tl data-show="eber tut-intro tut-pen tut-feed tut-slaughter" data-name="MasterEber" data-src="MarblesUI.cs:1160">
+    <div class="Portrait" data-name="MasterEber Portrait" data-src="MarblesUI.cs:1167">
+      <div class="Hat" data-src="MarblesUI.cs:1178"></div>
+      <div class="Face" data-src="MarblesUI.cs:1186">ò_ó</div>
+      <div class="Apron"></div>
+    </div>
+    <div class="Bubble" data-name="MasterEber Bubble" data-src="MarblesUI.cs:1195">
+      <div class="Tail" data-src="MarblesUI.cs:1206"></div>
+      <div class="Name" data-src="MarblesUI.cs:1228">Master Eber · Head Butcher</div>
+      <div class="txt" data-src="MarblesUI.cs:1216">
+        <span data-show="tut-intro">Name's Eber. <b>Master</b> Eber. I run the knives here. Stick with me and you'll learn the trade.</span>
+        <span data-show="tut-pen">First a <b>Pig Pen</b>. That's where the stock grows. Open <b>Build</b> and set it down.</span>
+        <span data-show="tut-feed">Stock doesn't feed itself. Put down a <b>Feed Store</b>, then buy feed by hand.</span>
+        <span data-show="tut-slaughter">Now the <b>Slaughterhouse</b>. Belt the pen to it and the line starts.</span>
+        <span data-show="eber">New: the <b>Butcher</b> turns Fresh Cuts into Mince, Fillet or Sausage. Pick one, or let it follow the orders.</span>
+      </div>
+      <div class="More" data-src="MarblesUI.cs:1241">&gt;&gt;</div>
+    </div>
+  </div>
+
+  <!-- PAUSED chip + frame: GameSpeedUI.cs:283-319 -->
+  <div class="PausedChip" data-tl data-show="help pause pause-confirm pause-settings" data-src="GameSpeedUI.cs:283"><i class="ic i20" data-ic="Pause"></i><span>PAUSED</span></div>
+  <div class="PausedChip" data-tl data-show="crisis crisis-chosen" data-src="GameSpeedUI.cs:283"><i class="ic i20" data-ic="Pause"></i><span>PAUSED - incident memo</span></div>
+  <div class="PausedChip" data-tl data-show="end-fired end-promoted" data-src="GameSpeedUI.cs:283"><i class="ic i20" data-ic="Pause"></i><span>PAUSED - review</span></div>
+  <div class="PauseFrame" data-show="help pause pause-confirm pause-settings crisis crisis-chosen end-fired end-promoted" style="left:0;right:0;top:64px;height:4px" data-name="PauseFrame Top" data-src="GameSpeedUI.cs:304"></div>
+  <div class="PauseFrame" data-show="help pause pause-confirm pause-settings crisis crisis-chosen end-fired end-promoted" style="left:0;right:0;bottom:0;height:4px" data-name="PauseFrame Bottom" data-src="GameSpeedUI.cs:304"></div>
+  <div class="PauseFrame" data-show="help pause pause-confirm pause-settings crisis crisis-chosen end-fired end-promoted" style="left:0;width:4px;top:64px;bottom:0" data-name="PauseFrame Left" data-src="GameSpeedUI.cs:304"></div>
+  <div class="PauseFrame" data-show="help pause pause-confirm pause-settings crisis crisis-chosen end-fired end-promoted" style="right:0;width:4px;top:64px;bottom:0" data-name="PauseFrame Right" data-src="GameSpeedUI.cs:304"></div>
+</div>
+
+<!-- ---------- Layer Panels (sort 20) ---------- -->
+<div class="layer" id="LayerPanels" style="z-index:20" data-src="UITheme.cs:2033">
+
+  <!-- Build menu panel (replaces the always-open build bar): opened by the Build button / B. BuildMenuUI.cs:368 -->
+  <div class="pdark changed" id="BuildMenu" data-tl data-show="build-open build-placing tut-pen tut-feed tut-slaughter" data-name="BuildMenu (panel)" data-src="BuildMenuUI.cs:371">
+    <div class="hdr" data-src="UITheme.cs:883"><div class="brandline"></div><i class="ic" data-ic="Hammer"></i>
+      <span class="ttl" style="right:56px">Build</span><span class="sub" style="right:56px">Pick a building, then click the map</span>
+      <div class="btn ghost iconbtn close" data-src="UITheme.cs:940"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="tiles">
+      <div class="tile" data-tut="tut-pen" data-name="Tile Pig Pen" data-src="BuildMenuUI.cs:459"><span class="hk">1</span><i class="ic" data-ic="Pen"></i><span class="tname">Pig Pen</span><span class="tsub">$150</span></div>
+      <div class="tile" data-tut="tut-slaughter" data-name="Tile Slaughterhouse (code: Butcher)" data-src="BuildMenuUI.cs:459"><span class="hk">2</span><i class="ic" data-ic="Butcher"></i><span class="tname">Slaughterhouse</span><span class="tsub">$250</span></div>
+      <div class="tile" data-hide="build-open" data-name="Tile Butcher (code: Processing Plant)" data-src="BuildMenuUI.cs:459"><span class="hk">3</span><i class="ic" data-ic="Plant"></i><span class="tname">Butcher</span><span class="tsub">$250</span></div>
+      <div class="tile poor" data-show="build-open" data-name="Tile Butcher (code: Processing Plant, unaffordable)" data-src="BuildMenuUI.cs:203"><span class="hk">3</span><i class="ic" data-ic="Plant"></i><span class="tname">Butcher</span><span class="tsub">$1,000</span></div>
+      <div class="tile" data-tut="tut-feed" data-name="Tile Feed Store" data-src="BuildMenuUI.cs:459"><span class="hk">4</span><i class="ic" data-ic="FeedStore"></i><span class="tname">Feed Store</span><span class="tsub">$100</span></div>
+      <div class="tile" data-hide="build-placing" data-name="Tile Conveyor" data-src="BuildMenuUI.cs:459"><span class="hk">5</span><i class="ic" data-ic="Belt"></i><span class="tname">Conveyor</span><span class="tsub">$5 / tile</span></div>
+      <div class="tile active" data-show="build-placing" data-name="Tile Conveyor (active tool)" data-src="BuildMenuUI.cs:203"><span class="hk">5</span><i class="ic" data-ic="Belt"></i><span class="tname">Conveyor</span><span class="tsub">$5 / tile</span></div>
+      <div class="tile unknown" data-unknown="Team question: remove the Dock?" data-name="Tile Shipping Dock" data-src="BuildMenuUI.cs:459"><span class="hk">6</span><i class="ic" data-ic="Dock"></i><span class="tname">Dock</span><span class="tsub">$50</span></div>
+    </div>
+  </div>
+
+  <!-- Belt tool hint: BuildMenuUI.cs:380 (shorter, under the build menu) -->
+  <div class="pdark abs BeltHint changed" data-tl data-show="build-placing" style="left:16px;width:448px;height:56px" data-src="BuildMenuUI.cs:380">
+    <div class="abs" style="left:0;top:0;bottom:0;width:6px;background:var(--Info);border-radius:2px"></div>
+    <span class="L s18" style="left:16px;top:0;width:424px;height:56px;line-height:56px" data-src="BuildMenuUI.cs:386"><b>Drag</b> lay a run  ·  <b>R</b> turn  ·  <b>Esc</b> done</span>
+  </div>
+
+  <!-- ============ Inspector: InspectorUI.cs:153 ============ -->
+  <!-- Pen: herd as size classes -->
+  <div class="pdark Inspector changed" data-tl data-show="insp-pen insp-confirm" data-h="999" data-name="Inspector (Pen)" data-src="InspectorUI.cs:153">
+    <div class="hdr" data-src="InspectorUI.cs:159"><div class="brandline"></div><i class="ic" data-ic="Pen"></i>
+      <span class="ttl" data-src="InspectorUI.cs:377">Pen 1</span><span class="sub" data-src="InspectorModel.cs:166">Happy Meadow Pen</span>
+      <div class="rslot"><span class="chip st-ok" data-src="InspectorUI.cs:163"><i class="ic" data-ic="Check"></i>Ready</span><div class="btn iconbtn" data-src="InspectorUI.cs:165"><i class="ic" data-ic="Trash"></i></div></div>
+      <div class="btn ghost iconbtn close" data-src="UITheme.cs:940"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="Body" data-src="InspectorUI.cs:167"><div class="vs">
+      <div class="sect" data-name="Section Herd" data-src="PenInspector.cs:74"><div class="hs" style="height:28px"><span class="h2 grow">Herd</span><span class="t b s18">9 / 10</span></div>
+        <div class="hs herd" data-name="Size class S" data-src="PenInspector.cs:119"><i class="ic i16 cDim" data-ic="Unit"></i><span class="cls">S</span><span class="t grow s16 cDim">&lt; 60 kg</span><span class="cnt">3</span></div>
+        <div class="hs herd" data-name="Size class M" data-src="PenInspector.cs:119"><i class="ic i20 cDim" data-ic="Unit"></i><span class="cls">M</span><span class="t grow s16 cDim">60 - 89 kg</span><span class="cnt">4</span></div>
+        <div class="hs herd ready" data-name="Size class L (ready to harvest)" data-src="PenInspector.cs:119"><i class="ic cOk" data-ic="Unit"></i><span class="cls">L</span><span class="t grow s16 cDim">90+ kg</span><span class="chip st-ok"><i class="ic" data-ic="Check"></i>Ready</span><span class="cnt">2</span></div>
+        <div class="hs" style="height:32px;gap:6px" data-src="PenInspector.cs:80"><span class="chip st-bad"><i class="ic" data-ic="Warning"></i>1 unwell</span><span class="chip st-off"><i class="ic" data-ic="Missed"></i>1 dead</span><span class="grow"></span><div class="btn danger" style="height:32px;min-width:0"><span class="lbl">Salvage</span></div></div>
+        <div class="hs" style="height:40px" data-src="PenInspector.cs:86"><span class="t grow s16 cDim">L from</span><div class="stp"><div class="btn"><i class="ic i20" data-ic="Minus"></i></div><span>90 kg</span><div class="btn"><i class="ic i20" data-ic="Plus"></i></div></div></div></div>
+      <div class="sect" data-name="Section Feed (by hand)" data-src="PenInspector.cs:96"><div class="h2">Feed</div>
+        <div class="seg" data-src="PenInspector.cs:98"><span class="act"><i class="ic" data-ic="Sack"></i>Normal  8</span><span><i class="ic" data-ic="SackPro"></i>Pro Max  0</span></div>
+        <div class="hs" style="height:40px" data-src="PenInspector.cs:103"><div class="btn"><i class="ic" data-ic="Plus"></i><span class="lbl">+1  $10</span></div><div class="btn"><i class="ic" data-ic="Plus"></i><span class="lbl">+5  $50</span></div></div></div>
+      <div class="sect" data-name="Section Automation" data-src="PenInspector.cs:108"><div class="h2">Harvesting</div>
+        <div class="tgl dis" data-src="UITheme.cs:1035"><span class="hk">T</span><span class="tl" style="left:28px">Hands-free (needs a belt)</span><span class="trk"></span><span class="sw">Off</span></div></div>
+    </div></div>
+    <div class="Footer" data-src="InspectorUI.cs:172"><div class="divider"></div><div class="hs" data-src="PenInspector.cs:123">
+      <div class="btn flex"><i class="ic" data-ic="Unit"></i><span class="lbl">+1  $40</span><span class="hk">U</span></div>
+      <div class="btn" style="width:96px;min-width:0"><span class="lbl">x5</span><span class="hk">Shift</span></div>
+      <div class="btn primary flex"><span class="lbl">Harvest L (2)</span><span class="hk">G</span></div></div></div>
+  </div>
+
+  <!-- Slaughterhouse (code: Butcher) -->
+  <div class="pdark Inspector changed" data-tl data-show="insp-slaughterhouse" data-h="999" data-name="Inspector (Slaughterhouse, code: Butcher)" data-src="InspectorUI.cs:153">
+    <div class="hdr" data-src="InspectorUI.cs:159"><div class="brandline"></div><i class="ic" data-ic="Butcher"></i>
+      <span class="ttl">Slaughterhouse 1</span><span class="sub">The Harvest Barn</span>
+      <div class="rslot"><span class="chip st-warn"><i class="ic" data-ic="Blocked"></i>Full</span><div class="btn iconbtn"><i class="ic" data-ic="Trash"></i></div></div>
+      <div class="btn ghost iconbtn close"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="Body" data-src="ButcherInspector.cs:35"><div class="vs">
+      <div class="sect" data-name="Section Line"><div class="h2">Line</div>
+        <div class="t b s18 cWarn" data-src="ButcherInspector.cs:40">Halted - cold store full</div>
+        <div class="pb h12" style="width:436px"><b style="width:70%;background:var(--Warn)"></b></div>
+        <div class="hs" style="height:32px"><span class="t s16 cDim" style="width:40px">In</span><span class="icount"><i class="ic" data-ic="Unit"></i>3</span><span class="chip st-info"><i class="ic" data-ic="Belt"></i>Pen 1</span></div></div>
+      <div class="sect" data-name="Section Output (icons)"><div class="h2">Output</div>
+        <div class="hs" style="height:40px"><span class="icount big"><i class="ic i32" data-ic="FreshCuts"></i>20<span class="of">/ 20</span></span><span class="grow"></span><span class="chip st-warn"><i class="ic" data-ic="Blocked"></i>Full</span></div>
+        <div class="pb h12" style="width:436px"><b style="width:100%;background:var(--Warn)"></b></div></div>
+    </div></div>
+    <div class="Footer"><div class="divider"></div><div class="hs"><div class="btn primary flex"><span class="lbl">Collect</span><i class="ic" data-ic="FreshCuts"></i><span class="lbl">20</span></div></div></div>
+  </div>
+
+  <!-- Butcher (code: Processing Plant) -->
+  <div class="pdark Inspector changed" data-tl data-show="insp-butcher" data-h="999" data-name="Inspector (Butcher, code: Processing Plant)" data-src="InspectorUI.cs:153">
+    <div class="hdr"><div class="brandline"></div><i class="ic" data-ic="Plant"></i>
+      <span class="ttl">Butcher 1</span><span class="sub">Sunny Acres kitchen</span>
+      <div class="rslot"><span class="chip st-info"><i class="ic" data-ic="Gear"></i>Working</span><div class="btn iconbtn"><i class="ic" data-ic="Trash"></i></div></div>
+      <div class="btn ghost iconbtn close"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="Body" data-src="PlantInspector.cs:36"><div class="vs">
+      <div class="sect" data-name="Section Production"><div class="h2">Makes</div>
+        <div class="seg" data-src="PlantInspector.cs:40"><span class="act"><i class="ic" data-ic="Automated"></i>Auto</span><span><i class="ic" data-ic="Mince"></i>x2</span><span><i class="ic" data-ic="Fillet"></i>x0.5</span><span><i class="ic" data-ic="Sausage"></i>x1.5</span></div>
+        <div class="hs" style="height:28px"><span class="t s16 cInfo">Auto follows the orders</span><span class="t s16 cDim">-&gt;</span><i class="ic i20 cInfo" data-ic="Mince"></i></div></div>
+      <div class="sect" data-name="Section Line"><div class="h2">Line</div>
+        <div class="tgl on"><span class="hk">X</span><span class="tl" style="left:28px">Running</span><span class="trk"></span><span class="sw">On</span></div>
+        <div class="hs" style="height:32px"><i class="ic i20" data-ic="Mince"></i><div class="pb h12 grow"><b style="width:45%"></b></div><span class="t s16 cDim mono" style="width:36px">4 s</span></div>
+        <div class="hs" style="height:32px"><span class="t s16 cDim" style="width:40px">In</span><span class="icount"><i class="ic" data-ic="FreshCuts"></i>2<span class="of">/ 8</span></span><span class="chip st-info"><i class="ic" data-ic="Belt"></i>Slaughterhouse 1</span></div></div>
+      <div class="sect" data-name="Section Output (icons)"><div class="h2">Output</div>
+        <div class="hs" style="height:40px;gap:16px"><span class="icount big"><i class="ic i32" data-ic="Mince"></i>16</span><span class="icount big"><i class="ic i32" data-ic="Fillet"></i>2</span><span class="icount big zero"><i class="ic i32" data-ic="Sausage"></i>0</span></div></div>
+    </div></div>
+    <div class="Footer"><div class="divider"></div><div class="hs"><div class="btn primary flex"><span class="lbl">Collect</span><i class="ic" data-ic="Mince"></i><span class="lbl">16</span><i class="ic" data-ic="Fillet"></i><span class="lbl">2</span></div></div></div>
+  </div>
+
+  <!-- Feed Store (no footer): two feeds, bought by hand, no standing order -->
+  <div class="pdark Inspector nofoot changed" data-tl data-show="insp-feed" data-h="420" data-name="Inspector (Feed Store)" data-src="InspectorUI.cs:153">
+    <div class="hdr"><div class="brandline"></div><i class="ic" data-ic="FeedStore"></i>
+      <span class="ttl">Feed Store</span><span class="sub">Nutrition partner</span>
+      <div class="rslot"><span class="chip st-ok"><i class="ic" data-ic="Check"></i>Ready</span><div class="btn iconbtn"><i class="ic" data-ic="Trash"></i></div></div>
+      <div class="btn ghost iconbtn close"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="Body" data-src="FeedStoreInspector.cs:29"><div class="vs">
+      <div class="sect" data-name="Section Feed sacks"><div class="h2">Buy feed</div>
+        <div class="vs frow" data-name="Feed Normal" data-src="FeedStoreInspector.cs:52"><div class="hs" style="height:28px"><i class="ic" data-ic="Sack"></i><span class="t grow b s20">Normal</span><span class="t b s18 r unknown" data-unknown="price of Normal feed not decided" style="width:120px">$10 / sack</span></div>
+          <div class="hs" style="height:36px;gap:6px"><span class="icount cWarn"><i class="ic i20" data-ic="Sack"></i>8</span><span class="t grow s16 cDim">steady growth</span><div class="btn" style="width:60px;height:36px;min-width:0">+1</div><div class="btn" style="width:60px;height:36px;min-width:0">+5</div><div class="btn" style="width:64px;height:36px;min-width:0">+10</div></div></div>
+        <div class="vs frow" data-name="Feed Pro Max" data-src="FeedStoreInspector.cs:52"><div class="hs" style="height:28px"><i class="ic cBrand" data-ic="SackPro"></i><span class="t grow b s20">Pro Max</span><span class="t b s18 r unknown" data-unknown="price of Pro Max feed not decided" style="width:120px">$44 / sack</span></div>
+          <div class="hs" style="height:36px;gap:6px"><span class="icount"><i class="ic i20" data-ic="SackPro"></i>0</span><span class="t grow s16 cDim">fast, heavy</span><div class="btn" style="width:60px;height:36px;min-width:0">+1</div><div class="btn" style="width:60px;height:36px;min-width:0">+5</div><div class="btn" style="width:64px;height:36px;min-width:0">+10</div></div></div>
+        <div class="t wrap s16 cDim">Pens only eat what you buy. Pick each pen's feed in its inspector.</div></div>
+    </div></div>
+  </div>
+
+  <!-- Dock: kept, flagged as open team question -->
+  <div class="pdark Inspector unknown changed" data-unknown="Team question: remove the Dock?" data-tl data-show="insp-dock" data-h="999" data-name="Inspector (Shipping Dock)" data-src="InspectorUI.cs:153">
+    <div class="hdr"><div class="brandline"></div><i class="ic" data-ic="Dock"></i>
+      <span class="ttl">Shipping Dock 1</span><span class="sub">Off to happy tables</span>
+      <div class="rslot"><span class="chip st-info"><i class="ic" data-ic="Automated"></i>Hands-free</span><div class="btn iconbtn"><i class="ic" data-ic="Trash"></i></div></div>
+      <div class="btn ghost iconbtn close"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="Body" data-src="DockInspector.cs:45"><div class="vs">
+      <div class="QBadge" data-name="Open point">? Team question: remove the Dock?</div>
+      <div class="sect" data-name="Section Loading bay"><div class="hs" style="height:28px"><span class="h2 grow">Loading bay</span><span class="t b s18">3 / 12</span></div>
+        <div class="pb h12" style="width:436px"><b style="width:25%"></b></div>
+        <div class="hs" style="height:40px;gap:16px"><span class="icount big zero"><i class="ic i32" data-ic="FreshCuts"></i>0</span><span class="icount big"><i class="ic i32" data-ic="Mince"></i>2</span><span class="icount big zero"><i class="ic i32" data-ic="Fillet"></i>0</span><span class="icount big cWarn"><i class="ic i32" data-ic="Sausage"></i>1</span></div>
+        <div class="hs" style="height:28px"><span class="t s16 cDim" style="width:40px">In</span><span class="chip st-info"><i class="ic" data-ic="Belt"></i>Butcher 1</span></div></div>
+      <div class="sect" data-name="Section Surplus"><div class="h2">Surplus</div>
+        <div class="tgl on"><span class="hk">X</span><span class="tl" style="left:28px">Sell surplus (half price)</span><span class="trk"></span><span class="sw">On</span></div></div>
+    </div></div>
+    <div class="Footer"><div class="divider"></div><div class="hs"><div class="btn primary flex"><i class="ic" data-ic="Truck"></i><span class="lbl">Ship all now</span></div></div></div>
+  </div>
+
+  <!-- Belt -->
+  <div class="pdark Inspector" data-tl data-show="insp-belt" data-h="334" data-name="Inspector (Conveyor)" data-src="InspectorUI.cs:153">
+    <div class="hdr"><div class="brandline"></div><i class="ic" data-ic="Belt"></i>
+      <span class="ttl" data-src="BeltInspector.cs:56">Conveyor - 7 tiles</span><span class="sub">Hands-free transport</span>
+      <div class="rslot"><span class="chip st-info"><i class="ic" data-ic="Gear"></i>Moving</span><div class="btn iconbtn"><i class="ic" data-ic="Trash"></i></div></div>
+      <div class="btn ghost iconbtn close"><i class="ic" data-ic="Close"></i></div></div>
+    <div class="Body" data-src="BeltInspector.cs:21"><div class="vs">
+      <div class="sect" data-name="Section Route"><div class="h2">Route</div>
+        <div class="hs changed" style="height:28px;gap:6px"><span class="chip st-brand"><i class="ic" data-ic="Pen"></i>OUT: Pen 1</span><span class="t b s18 cDim c" style="width:24px">-&gt;</span><span class="chip st-info"><i class="ic" data-ic="Butcher"></i>IN: Slaughterhouse 1</span></div></div>
+      <div class="sect changed" data-name="Section On the belt (icons)"><div class="h2">On the belt</div>
+        <div class="hs" style="height:40px;gap:16px"><span class="icount big"><i class="ic i32" data-ic="Unit"></i>2</span><span class="icount big"><i class="ic i32" data-ic="FreshCuts"></i>3</span></div></div>
+    </div></div>
+    <div class="Footer"><div class="divider"></div><div class="hs"><div class="btn"><i class="ic" data-ic="ArrowRight"></i><span class="lbl">Reverse run</span></div><div class="btn danger flex"><i class="ic" data-ic="Trash"></i><span class="lbl">Remove run (+$14)</span></div></div></div>
+  </div>
+</div>
+
+<!-- ---------- Layer Modal (sort 100) ---------- -->
+<div class="layer" id="LayerModal" style="z-index:100" data-src="UITheme.cs:2033">
+
+  <!-- Confirm popover: InspectorUI.cs:487 (anchored to the header trash button) -->
+  <div class="pdark ConfirmPopover vs" id="ConfirmPopover" data-tl data-show="insp-confirm" data-src="InspectorUI.cs:487">
+    <div class="t wrap s18" data-src="InspectorUI.cs:472">Demolish Pen 1?<br>+$75 refund.</div>
+    <div class="hs" style="height:40px;justify-content:flex-end"><div class="btn"><span class="lbl">Cancel</span><span class="hk">Esc</span></div><div class="btn danger"><i class="ic" data-ic="Trash"></i><span class="lbl">Demolish</span><span class="hk">Enter</span></div></div>
+  </div>
+
+  <!-- Help overlay: HelpOverlayUI.cs:114. Changed: no seasons, breaches, alert log or auto feed; new building names. -->
+  <div class="pdark changed" id="HelpOverlay" data-tl data-show="help" data-src="HelpOverlayUI.cs:116">
+    <span class="L b s24" style="left:24px;top:18px;width:300px;height:32px" data-src="HelpOverlayUI.cs:121">How the farm works</span>
+    <span class="L b s16 cWarn" style="left:330px;top:22px;width:560px;height:26px;line-height:26px" data-src="HelpOverlayUI.cs:123">broke = fired  ·  survive 20:00 = promoted  ·  game paused</span>
+    <div class="btn iconbtn abs" style="right:16px;top:14px" data-src="HelpOverlayUI.cs:125"><i class="ic" data-ic="Close"></i></div>
+    <div class="L wrap s16 cDim" style="left:24px;top:58px;width:952px;height:44px" data-src="HelpOverlayUI.cs:130"><b class="cDim">Flow</b>  Pen  &gt;  Slaughterhouse  &gt;  Butcher  &gt;  Shipping Dock  &gt;  order<br>Belts: a tile pointing <span class="cBrand">away</span> from a building is its OUT, one pointing <span class="cInfo">into</span> it is its IN.</div>
+    <span class="L b s18" style="left:24px;top:110px;width:952px;height:26px" data-src="HelpOverlayUI.cs:138">Rules</span>
+    <div class="L wrap s16 cDim changed" style="left:24px;top:138px;width:952px;height:150px;overflow:visible;white-space:pre-line" data-src="GameKeys.cs:206">1. Survive until 20:00 and you are promoted. Run out of money and you are fired.
+2. An order pays only when it is complete; if its timer runs out, the delivered units are lost.
+3. An order's timer starts full when it arrives. Accept or decline it.
+4. Pens only eat feed you buy (Normal or Pro Max): click a feed chip or use the Feed Store.
+5. Goods no order needs are sold at the Shipping Dock for half price.</div>
+    <div class="L keys" style="left:24px;top:282px;width:316px;height:420px" data-src="GameKeys.cs:282"><b>Global</b>
+<em>Space</em>  Pause / resume
+<em>F1 / F2 / F3</em>  Speed 1x / 2x / 3x
+<em>Tab</em>  Cycle speed
+<em>Esc / right-click</em>  Back one step (nothing open: pause menu)
+<em>H</em>  This help
+
+<b>Farm</b>
+<em>C</em>  Collect all cold stores into stock
+<em>N</em>  Restock all pens with units
+<em>V</em>  Deliver all open orders from stock
+<em>Click feed chip</em>  Buy +5 sacks (Shift = +10)
+
+<b>Build</b>
+<em>B</em>  Open / close the build menu
+<em>1 - 6</em>  Pen, Slaughterhouse, Butcher, Feed Store, Conveyor, Dock
+<em>Shift + click</em>  Place several
+<em>Drag / R</em>  Conveyor: lay a run / turn the tile
+<em>Delete</em>  Demolish selected (asks first)
+<em>Ctrl/Cmd+Z</em>  Undo last placement (10 s)</div>
+    <div class="L keys" style="left:344px;top:282px;width:316px;height:420px" data-src="GameKeys.cs:282"><b>Pen</b>
+<em>U / Shift+U</em>  Buy 1 / 5 units
+<em>G</em>  Harvest all L
+<em>T</em>  Hands-free harvesting (needs a belt)
+
+<b>Butcher</b>
+<em>Q / E</em>  Previous / next product
+<em>T</em>  Auto (follow open orders)
+<em>X</em>  Line on / off
+
+<b>Dock</b>
+<em>X</em>  Sell surplus on / off
+
+<b>Camera</b>
+<em>WASD / arrows</em>  Pan (Shift = fast)
+<em>Drag</em>  Grab and move the map
+<em>Wheel</em>  Zoom
+<em>F / double-click</em>  Frame selected building
+<em>Home</em>  Recentre</div>
+    <span class="L b s18" style="left:680px;top:282px;width:296px;height:26px" data-src="HelpOverlayUI.cs:151">Status icons</span>
+    <div class="abs vs" style="left:680px;top:314px;width:296px;height:400px;gap:6px;align-items:flex-start" data-src="HelpOverlayUI.cs:153">
+      <span class="chip st-ok"><i class="ic" data-ic="Check"></i>Ready</span>
+      <span class="chip st-info"><i class="ic" data-ic="Gear"></i>Working</span>
+      <span class="chip st-dim"><i class="ic" data-ic="Idle"></i>Waiting</span>
+      <span class="chip st-warn"><i class="ic" data-ic="Blocked"></i>Full</span>
+      <span class="chip st-bad"><i class="ic" data-ic="Starving"></i>Out of feed</span>
+      <span class="chip st-warn"><i class="ic" data-ic="OverCapacity"></i>Snug!</span>
+      <span class="chip st-bad"><i class="ic" data-ic="Warning"></i>Unwell</span>
+      <span class="chip st-info"><i class="ic" data-ic="Automated"></i>Hands-free</span>
+      <span class="chip st-off"><i class="ic" data-ic="Power"></i>Stopped</span>
+    </div>
+  </div>
+
+  <!-- Pause menu: PauseMenuUI.cs:371. Changed: minimal and centred. -->
+  <div id="PauseVeil" class="fullscreen" data-show="pause pause-confirm pause-settings" data-src="PauseMenuUI.cs:376"></div>
+  <div class="pdark changed" id="PausePanel" data-tl data-show="pause pause-confirm" data-src="PauseMenuUI.cs:382">
+    <div class="ptitle" data-show="pause">Paused</div>
+    <div class="vs pbtns" data-show="pause" data-src="PauseMenuUI.cs:391">
+      <div class="btn primary" data-src="PauseMenuUI.cs:396"><span class="lbl">Resume</span><span class="hk">Esc</span></div>
+      <div class="btn" data-src="PauseMenuUI.cs:403"><span class="lbl">Restart</span></div>
+      <div class="btn" data-src="PauseMenuUI.cs:399"><span class="lbl">Settings</span></div>
+      <div class="btn" data-src="design:new"><span class="lbl">Main Menu</span></div>
+      <div class="btn danger" data-src="PauseMenuUI.cs:405"><span class="lbl">Quit</span></div>
+    </div>
+    <div class="ptitle" data-show="pause-confirm">Restart?</div>
+    <div class="vs pbtns" data-show="pause-confirm" data-src="PauseMenuUI.cs:417">
+      <div class="t s18 cDim c" style="height:28px">The farm starts over.</div>
+      <div class="btn danger" data-src="PauseMenuUI.cs:417"><span class="lbl">Restart</span><span class="hk">Enter</span></div>
+      <div class="btn" ><span class="lbl">Cancel</span><span class="hk">Esc</span></div>
+    </div>
+  </div>
+  <div class="pdark changed" id="SettingsPanel" data-tl data-show="pause-settings" data-src="PauseMenuUI.cs:432">
+    <div class="ptitle">Settings</div>
+    <div class="vs" style="gap:6px;padding:0 28px" data-src="PauseMenuUI.cs:434">
+      <div class="hs" style="height:40px" data-src="PauseMenuUI.cs:468"><span class="t grow s18">Master volume</span><div class="stp"><div class="btn"><i class="ic i20" data-ic="Minus"></i></div><span>100 %</span><div class="btn dis"><i class="ic i20" data-ic="Plus"></i></div></div></div>
+      <div class="hs" style="height:40px" data-src="PauseMenuUI.cs:468"><span class="t grow s18">UI scale</span><div class="stp"><div class="btn"><i class="ic i20" data-ic="Minus"></i></div><span id="uiScaleStepper">100 %</span><div class="btn"><i class="ic i20" data-ic="Plus"></i></div></div></div>
+      <div class="h2" style="margin-top:6px">Keys</div>
+      <div class="t s16 cDim" style="height:22px" data-src="PauseMenuUI.cs:442">Click a key, then press a letter.</div>
+      <div id="keyRows" data-src="PauseMenuUI.cs:444"></div>
+    </div>
+    <div class="hs" style="padding:16px 28px 24px;justify-content:space-between">
+      <div class="btn ghost" data-src="PauseMenuUI.cs:457"><span class="lbl">Reset keys</span></div>
+      <div class="btn primary" style="width:160px" data-src="PauseMenuUI.cs:460"><span class="lbl">Back</span><span class="hk">Esc</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ---------- Layer Tooltip (sort 250, no raycasts) ---------- -->
+<div class="layer" id="LayerTooltip" style="z-index:250" data-src="UITheme.cs:2192">
+  <div class="tt changed" data-tl data-show="build-open" style="left:476px;top:144px;width:300px" data-name="Tooltip (Tile Slaughterhouse)" data-src="UITheme.cs:2319">
+    <span class="hk">2</span>
+    <div class="tt-t">Slaughterhouse</div>
+    <div class="tt-b">$250  ·  3x2 cells
+In: <span class="cText">units</span>   Out: <span class="cText">Fresh Cuts</span></div>
+  </div>
+  <div class="PlaceCost unknown" data-show="build-placing" data-unknown="text and cursor offset are set by BuildingSystem" style="left:62%;top:47%" data-src="GameBootstrap.cs:535">7 tiles  ·  $35</div>
+</div>
+
+<div class="layer" id="LayerDebug" style="z-index:900" data-src="UITheme.cs:2033"></div>
+</div><!-- /UIRoot -->
+
+<!-- ======================= CrisisCanvas (CrisisUI.cs:981, sort 500) ======================= -->
+<div id="CrisisCanvas" class="canvas" style="z-index:500" data-show="crisis crisis-chosen" data-src="CrisisUI.cs:981">
+  <div class="fullscreen abs" style="inset:0" data-name="Blocker" data-src="CrisisUI.cs:999"></div>
+  <div class="Backdrop Backdrop0 fullscreen" data-src="CrisisUI.cs:1004"></div>
+  <div class="Backdrop Backdrop1 fullscreen" data-src="CrisisUI.cs:1004"></div>
+  <div class="Backdrop Backdrop2 fullscreen" data-src="CrisisUI.cs:1004"></div>
+  <div class="Backdrop Backdrop3 fullscreen" data-src="CrisisUI.cs:1004"></div>
+  <div class="PenRing" data-src="CrisisUI.cs:1013"></div>
+  <div class="CrisisChip" data-tl data-show="crisis" data-src="CrisisUI.cs:1021">||  PAUSED - incident memo  ·  pick an option or press [1]-[3]</div>
+  <div class="CrisisChip chosen" data-tl data-show="crisis-chosen" data-src="CrisisUI.cs:743">||  PAUSED - incident memo  ·  pick an option or press [1]-[3]</div>
+  <div class="CrisisCard" data-tl data-src="CrisisUI.cs:1036">
+    <div class="CHeader" data-src="CrisisUI.cs:1056">
+      <div class="CPortrait" data-src="CrisisUI.cs:1068">(^o^)</div>
+      <div class="vs grow" style="gap:2px" data-src="CrisisUI.cs:1084">
+        <div class="t b s16" style="color:rgba(36,42,51,.75)" data-src="CrisisUI.cs:1091">SUNNY ACRES PROVISIONS  ·  Every body was somebody</div>
+        <div class="t b s20" data-src="CrisisUI.cs:1092">A little hiccup on the farm!</div>
+      </div>
+    </div>
+    <div class="CBody" data-src="CrisisUI.cs:1095">
+      <div class="b s28" data-src="CrisisUI.cs:1103">Social friction in Pen 2</div>
+      <div class="s18" style="line-height:1.19" data-src="CrisisUI.cs:1104">Density optimization has led to some spirited disagreements. Bitsy has lost an ear. Productivity may be affected.</div>
+      <div class="vs" style="padding-top:8px" data-src="CrisisUI.cs:1108">
+        <div class="Opt OptionN" data-hide="crisis-chosen" data-src="CrisisUI.cs:1149"><span class="k">[1]</span>  Behavioral correction  -$40</div>
+        <div class="Opt OptionN faded" data-show="crisis-chosen" data-src="CrisisUI.cs:710"><span class="k">[1]</span>  Behavioral correction  -$40</div>
+        <div class="Opt OptionN" data-hide="crisis-chosen" data-src="CrisisUI.cs:1149"><span class="k">[2]</span>  Rehome the instigators<br><span class="k s16">(2 units)</span></div>
+        <div class="Opt OptionN chosen" data-show="crisis-chosen" data-src="CrisisUI.cs:710"><span class="k">[2]</span>  Rehome the instigators<br><span class="k s16">(2 units)</span></div>
+        <div class="Opt OptionN" data-hide="crisis-chosen" data-src="CrisisUI.cs:1149"><span class="k">[3]</span>  Increase wellness additive  -$25</div>
+        <div class="Opt OptionN faded" data-show="crisis-chosen" data-src="CrisisUI.cs:710"><span class="k">[3]</span>  Increase wellness additive  -$25</div>
+      </div>
+      <div class="i s16" data-hide="crisis-chosen" data-src="CrisisUI.cs:1117">No rush! If you're busy, Quality Assurance picks [3] for you in 0:45.</div>
+      <div class="b s18 cBadInk" data-show="crisis-chosen" data-src="CrisisUI.cs:1120">2 residents rehomed. -$40.<br><span class="s16 cInk i">click to continue</span></div>
+      <div class="i s16 cInkDim r" data-src="CrisisUI.cs:1129">+1 more memo in your inbox</div>
+      <div class="i s16 cInkDim changed" data-src="CrisisUI.cs:1132">Master Eber says: "Problems are just meat on the bone. Pick one."</div>
+    </div>
+    <div class="Stamp" data-show="crisis-chosen" data-src="CrisisUI.cs:1136">APPROVED</div>
+  </div>
+</div>
+
+<!-- ======================= EndScreenCanvas (EndScreenUI.cs:641, sort 900, no UI scale). Changed: verdict, 3 numbers, buttons. ======================= -->
+<div id="EndScreenCanvas" class="canvas" style="z-index:900" data-show="end-fired end-promoted" data-src="EndScreenUI.cs:641">
+  <div class="abs fullscreen" style="inset:0;background:var(--EndBackdrop)" data-name="Backdrop" data-src="EndScreenUI.cs:662"></div>
+  <div class="EndPaper changed" data-tl data-src="EndScreenUI.cs:669">
+    <div class="EndContent" data-src="EndScreenUI.cs:680">
+      <div class="b cBadInk Verdict changed" data-show="end-fired" data-src="EndScreenUI.cs:697">[ BANKRUPT ]</div>
+      <div class="b Verdict" data-show="end-promoted" style="color:var(--EndPromotedStamp)" data-src="EndScreenUI.cs:697">[ PROMOTED ]</div>
+      <div class="b c" style="font-size:40px" data-src="EndScreenUI.cs:700"><span data-show="end-fired">The farm is broke. You are fired.</span><span data-show="end-promoted">Congratulations, Regional Manager.</span></div>
+      <div class="stats" data-src="EndScreenUI.cs:705">
+        <div class="stat"><b>7</b><span>orders fulfilled</span></div>
+        <div class="stat"><b>31</b><span>units processed</span></div>
+        <div class="stat"><b>$4,820</b><span>earned</span></div>
+      </div>
+    </div>
+    <div class="EndFooter" data-src="EndScreenUI.cs:740">
+      <div class="memoBtn primary" data-src="EndScreenUI.cs:761"><span data-show="end-fired">Try again</span><span data-show="end-promoted">Next farm</span></div>
+      <div class="memoBtn" data-src="design:new">Main Menu</div>
+      <div class="memoBtn" data-src="EndScreenUI.cs:767">Quit</div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= MainMenuCanvas (new, sort 950) ======================= -->
+<div id="MainMenuCanvas" class="canvas changed" style="z-index:950" data-show="mainmenu" data-src="design:new">
+  <div class="abs fullscreen MMBackdrop" style="inset:0" data-name="MainMenu Backdrop" data-src="design:new"></div>
+  <div class="MainMenu" data-tl data-name="MainMenu" data-src="design:new">
+    <div class="MMTitle">LONG PIGS</div>
+    <div class="vs" style="gap:12px;width:320px">
+      <div class="btn primary"><i class="ic" data-ic="Play"></i><span class="lbl">Play</span></div>
+      <div class="btn"><i class="ic" data-ic="Gear"></i><span class="lbl">Settings</span></div>
+      <div class="btn danger"><i class="ic" data-ic="Power"></i><span class="lbl">Quit</span></div>
+    </div>
+  </div>
+</div>
+
+</div></div></div><!-- /stage /stageWrap /viewport -->
+
+<div id="dbgLabel"></div><div id="dbgHover"></div>
+
+<script>
+(function () {
+  "use strict";
+  /* ---- icon approximations of UITheme.IconSprite (UITheme.cs:396-665); Hammer and SackPro are new ---- */
+  var IC = {
+    None: '<circle class="f" cx="12" cy="12" r="11"/>',
+    Check: '<circle cx="12" cy="12" r="9.5"/><path d="M7.5 12.5l3 3 6-6.5"/>',
+    Gear: '<circle cx="12" cy="12" r="7.5" stroke-width="4" stroke-dasharray="3.1 2.8"/><circle cx="12" cy="12" r="4"/>',
+    Idle: '<path d="M4 12v7h16v-7"/><path d="M9 4h6l-6 5h6"/>',
+    Blocked: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M7.5 12h9"/>',
+    Starving: '<path d="M3 11h18a9 7 0 0 1-18 0z"/><path d="M8 21h8"/>',
+    OverCapacity: '<rect x="7" y="7" width="10" height="10"/><path d="M1.5 12h4M3 10l-1.5 2 1.5 2M22.5 12h-4M21 10l1.5 2-1.5 2"/>',
+    Warning: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/>',
+    Automated: '<path d="M5 6l6 6-6 6M13 6l6 6-6 6"/>',
+    Power: '<path d="M7 6.5a8 8 0 1 0 10 0"/><path d="M12 3v8"/>',
+    Pause: '<rect class="f" x="6" y="5" width="4" height="14" rx="1.5"/><rect class="f" x="14" y="5" width="4" height="14" rx="1.5"/>',
+    Missed: '<circle cx="12" cy="12" r="9.5"/><path d="M12 2.5l-3 6 5 3-4 5 2 5"/>',
+    Close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    Plus: '<path d="M12 5v14M5 12h14"/>',
+    Minus: '<path d="M5 12h14"/>',
+    Trash: '<path d="M4 6h16M9 6V3.5h6V6M6 6l1 15h10l1-15M10 10v7M14 10v7"/>',
+    Play: '<path class="f" d="M7 4l13 8-13 8z"/>',
+    ArrowRight: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+    Info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 11v6M12 7.5v.5"/>',
+    Clock: '<circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l4 2.5"/>',
+    Hourglass: '<path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9"/>',
+    Coin: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6.5"/><path d="M12 8v8"/>',
+    Sack: '<path d="M9 3h6l-2 4c5 2 7 6 7 9a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5c0-3 2-7 7-9z"/>',
+    SackPro: '<path d="M9 3h6l-2 4c5 2 7 6 7 9a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5c0-3 2-7 7-9z"/><path class="f" d="M12 10.5l1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.4z"/>',
+    FeedStore: '<path d="M9 3h6l-2 4c5 2 7 6 7 9a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5c0-3 2-7 7-9z"/><path d="M9 14h6"/>',
+    Truck: '<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
+    Dock: '<path d="M3 5h10v9H3zM13 8h4l3 3v3h-7z"/><circle cx="6" cy="16" r="1.8"/><circle cx="17" cy="16" r="1.8"/><path d="M1 21h22"/>',
+    Unit: '<circle cx="12" cy="7" r="4"/><path d="M4 21c0-5 4-8 8-8s8 3 8 8"/>',
+    Pen: '<path d="M4 4v17M12 4v17M20 4v17M2 9h20M2 16h20"/>',
+    Butcher: '<path d="M3 5h13v9H3z"/><path d="M16 9h5" stroke-width="3"/><circle class="f" cx="6.5" cy="8.5" r="1.2"/>',
+    Plant: '<path d="M2 21V10l5 4V10l5 4V10l5 4V4h4v17z"/>',
+    Belt: '<rect x="2" y="7" width="20" height="10" rx="5"/><path d="M8 9.5l2.5 2.5L8 14.5M13 9.5l2.5 2.5-2.5 2.5"/>',
+    FreshCuts: '<ellipse cx="12" cy="12" rx="10" ry="7"/><circle cx="15" cy="11" r="2"/>',
+    Mince: '<circle class="f" cx="8" cy="9" r="3"/><circle class="f" cx="15" cy="8" r="3"/><circle class="f" cx="12" cy="14" r="3"/><circle class="f" cx="6" cy="16" r="2.6"/><circle class="f" cx="18" cy="15" r="2.6"/>',
+    Fillet: '<ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-30 12 12)"/>',
+    Sausage: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M1.5 12h1.5M21 12h1.5"/>',
+    Hammer: '<path d="M4 20l9-9"/><path d="M11 5l4-2 6 6-2 4-3-3-2 2-3-3 2-2z"/>'
+  };
+  document.querySelectorAll("i[data-ic]").forEach(function (el) {
+    el.classList.add("ic", "unknown-icon");
+    el.dataset.unknown = el.dataset.unknown || "procedural SDF icon '" + el.dataset.ic + "' approximated as SVG";
+    if (!el.dataset.src) el.dataset.src = "UITheme.cs:396";
+    el.innerHTML = '<svg viewBox="0 0 24 24">' + (IC[el.dataset.ic] || IC.None) + "</svg>";
+  });
+
+  /* ---- settings key rows (GameKeys.cs:42-55; target set: B = build menu, U = buy units, no alert keys) ---- */
+  var KEYS = [["Help","H"],["Build menu","B"],["Collect all","C"],["Restock all pens","N"],["Deliver all","V"],["Frame selected","F"],["Pen: buy units","U"],["Pen: harvest all L","G"],["Hands-free / Butcher: Auto","T"],["Butcher line / Dock surplus","X"],["Butcher: previous product","Q"],["Butcher: next product","E"],["Conveyor: turn tile","R"],["Undo placement","Ctrl+Z"]];
+  document.getElementById("keyRows").innerHTML = KEYS.map(function (k, i) {
+    var cls = i === 1 ? "btn sel" : "btn"; var txt = i === 1 ? "Press..." : k[1];
+    return '<div class="hs krow" data-name="KeyRow ' + k[0] + '" data-src="PauseMenuUI.cs:444"><span class="t grow s16">' + k[0] + '</span><div class="' + cls + '"><span class="lbl">' + txt + "</span></div></div>";
+  }).join("");
+
+  var stage = document.getElementById("stage"), wrap = document.getElementById("stageWrap");
+  var S = { W: 1920, H: 1080, ui: 100, state: "hud" };
+  var sel = document.getElementById("statePick");
+  var STATES = Array.prototype.map.call(sel.options, function (o) { return o.value; });
+  var TUT = ["tut-intro", "tut-pen", "tut-feed", "tut-slaughter"];
+
+  function scaleFor(W, H, rw, rh) { return Math.sqrt((W / rw) * (H / rh)); } /* match 0.5 */
+  function canvas(el, rw, rh) {
+    var s = scaleFor(S.W, S.H, rw, rh), lw = S.W / s, lh = S.H / s;
+    el.style.width = lw + "px"; el.style.height = lh + "px"; el.style.transform = "scale(" + s + ")";
+    return { s: s, lw: lw, lh: lh };
+  }
+  function visible(el) { return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
+
+  function applyState() {
+    document.querySelectorAll("[data-show]").forEach(function (el) { el.hidden = el.dataset.show.split(" ").indexOf(S.state) < 0; });
+    document.querySelectorAll("[data-hide]").forEach(function (el) { el.hidden = el.dataset.hide.split(" ").indexOf(S.state) >= 0; });
+    /* tutorial: highlight the tile the current step asks for */
+    document.querySelectorAll(".tile[data-tut]").forEach(function (t) { t.classList.toggle("tut", t.dataset.tut === S.state); });
+    sel.value = S.state;
+  }
+
+  function layout() {
+    stage.style.width = S.W + "px"; stage.style.height = S.H + "px";
+    var availW = document.getElementById("viewport").clientWidth - 20;
+    var availH = window.innerHeight - document.getElementById("toolbar").offsetHeight - 24;
+    var f = Math.min(availW / S.W, availH / S.H, 1);
+    stage.style.transform = "scale(" + f + ")"; wrap.style.width = S.W * f + "px"; wrap.style.height = S.H * f + "px";
+
+    var ref = 1920 / (S.ui / 100), refH = 1080 / (S.ui / 100);
+    var U = canvas(document.getElementById("UIRoot"), ref, refH);
+    var C = canvas(document.getElementById("CrisisCanvas"), ref, refH);
+    var E = canvas(document.getElementById("EndScreenCanvas"), 1920, 1080);
+    canvas(document.getElementById("MainMenuCanvas"), ref, refH);
+    var root = document.getElementById("UIRoot"), lw = U.lw, lh = U.lh;
+
+    /* status bar FitGroups: groups are 1124 wide; shrink (min 0.6) when the bar minus time controls is narrower */
+    var g = document.getElementById("sbGroups"), avail = lw - 256;
+    var k = Math.max(0.6, Math.min(1, avail / 1124));
+    g.style.transform = "scale(" + k + ")";
+
+    /* note width (HudLayout) */
+    var noteW = lw < 1600 ? 440 : 560; root.style.setProperty("--NoteW", noteW + "px");
+
+    /* orders column: 1 slot in the tutorial, 2 afterwards (header 40 + n * (124 + 8)) */
+    var slots = TUT.indexOf(S.state) >= 0 ? 1 : 2;
+    var col = document.getElementById("OrdersColumn");
+    col.style.height = (40 + slots * 132) + "px";
+    /* Master Eber sits under the orders column (8 px gap), above the inspector area (inspector top >= 568) */
+    root.style.setProperty("--EberTop", (80 + 40 + 2 * 132 + 8) + "px");
+
+    /* build menu panel + belt hint below it */
+    var bm = document.getElementById("BuildMenu");
+    document.querySelector(".BeltHint").style.top = (bm.offsetTop + bm.offsetHeight + 8) + "px";
+
+    /* inspector height (InspectorUI.cs:391-407) */
+    var maxH = Math.max(220, Math.min(480, lh - 556 - 28));
+    document.querySelectorAll(".Inspector").forEach(function (p) {
+      p.style.height = Math.max(220, Math.min(+p.dataset.h, maxH)) + "px";
+    });
+    /* InspectorUI.FitTitle (InspectorUI.cs:376): title/subtitle end at close 48 + gap 8 + right slot + gap 8 */
+    document.querySelectorAll(".Inspector .hdr").forEach(function (h) {
+      var rs = h.querySelector(".rslot"); if (!rs || !visible(h)) return;
+      var inset = (64 + rs.offsetWidth) + "px";
+      h.querySelectorAll(".ttl, .sub").forEach(function (t) { t.style.right = inset; });
+    });
+    /* confirm popover (InspectorUI.cs:517): pivot bottom-right at the trash button's top-right + 8 up */
+    var pop = document.getElementById("ConfirmPopover"), penH = Math.max(220, Math.min(999, maxH));
+    pop.style.left = (lw - 72 - 300) + "px"; pop.style.top = ""; pop.style.bottom = (16 + penH - 10 + 8) + "px";
+
+    /* crisis hole = pen screen rect + 48 pad, clamped (CrisisUI.cs:788) */
+    var cv = document.getElementById("CrisisCanvas"), pad = 48;
+    var hx = Math.max(0, 0.22 * C.lw - pad), hy = Math.max(0, 0.48 * C.lh - pad);
+    cv.style.setProperty("--hx", hx + "px"); cv.style.setProperty("--hy", hy + "px");
+    cv.style.setProperty("--hw", Math.min(C.lw - hx, 0.16 * C.lw + 2 * pad) + "px");
+    cv.style.setProperty("--hh", Math.min(C.lh - hy, 0.22 * C.lh + 2 * pad) + "px");
+
+    /* end screen */
+    var ec = document.getElementById("EndScreenCanvas");
+    ec.style.setProperty("--paperW", Math.min(760, E.lw - 80) + "px");
+
+    document.getElementById("uiScaleStepper").textContent = S.ui + " %";
+    document.getElementById("readout").textContent = "screen " + S.W + "x" + S.H + " | UIRoot ref " + Math.round(ref) + "x" + Math.round(refH) +
+      " -> logical " + lw.toFixed(0) + "x" + lh.toFixed(0) + " @" + U.s.toFixed(3) + " | statusbar k=" + k.toFixed(2) +
+      " | End logical " + E.lw.toFixed(0) + "x" + E.lh.toFixed(0) + " | view " + Math.round(f * 100) + "%";
+    overlaps();
+  }
+
+  /* ---- overlap detection between visible top-level panels ---- */
+  function nameOf(el) { return el.dataset.name || el.id || (el.className && String(el.className).split(" ").filter(function (c) { return c !== "unknown" && c !== "ovl" && c !== "changed"; }).join(".")) || el.tagName; }
+  /* Modal / tooltip canvases cover the HUD by design: their panels are only compared with each other. */
+  function tlGroup(el) {
+    var c = el.closest("#LayerModal, #LayerTooltip, #CrisisCanvas, #EndScreenCanvas, #MainMenuCanvas");
+    return c ? c.id : "base";
+  }
+  function overlaps() {
+    document.querySelectorAll(".ovl").forEach(function (e) { e.classList.remove("ovl"); });
+    document.querySelectorAll(".ovl-box").forEach(function (e) { e.remove(); });
+    var list = document.getElementById("ovlList"); list.textContent = "";
+    if (!document.getElementById("optOverlap").checked) return;
+    var els = Array.prototype.filter.call(document.querySelectorAll("[data-tl]"), visible);
+    var lines = [];
+    for (var a = 0; a < els.length; a++) for (var b = a + 1; b < els.length; b++) {
+      if (els[a].contains(els[b]) || els[b].contains(els[a])) continue;
+      if (tlGroup(els[a]) !== tlGroup(els[b])) continue;
+      if (els[a].dataset.tlGroup && els[a].dataset.tlGroup === els[b].dataset.tlGroup) continue; /* intentional nesting, e.g. time controls on the status bar */
+      var r1 = els[a].getBoundingClientRect(), r2 = els[b].getBoundingClientRect();
+      var x1 = Math.max(r1.left, r2.left), y1 = Math.max(r1.top, r2.top), x2 = Math.min(r1.right, r2.right), y2 = Math.min(r1.bottom, r2.bottom);
+      if (x2 - x1 > 0.5 && y2 - y1 > 0.5) {
+        els[a].classList.add("ovl"); els[b].classList.add("ovl");
+        var box = document.createElement("div"); box.className = "ovl-box";
+        Object.assign(box.style, { left: x1 + "px", top: y1 + "px", width: (x2 - x1) + "px", height: (y2 - y1) + "px" });
+        document.body.appendChild(box);
+        lines.push("OVERLAP  " + nameOf(els[a]) + " [" + els[a].dataset.src + "]  x  " + nameOf(els[b]) + " [" + els[b].dataset.src + "]");
+      }
+    }
+    list.textContent = lines.join("\n");
+  }
+  window.lpOverlaps = function () { overlaps(); return document.getElementById("ovlList").textContent; };
+
+  /* ---- hover debug label ---- */
+  var lab = document.getElementById("dbgLabel"), hov = document.getElementById("dbgHover");
+  stage.addEventListener("mousemove", function (e) {
+    var el = e.target.closest ? e.target.closest("[data-src]") : null;
+    if (!el || el === stage) { lab.style.display = hov.style.display = "none"; return; }
+    var path = [], p = el.parentElement ? el.parentElement.closest("[data-src]") : null;
+    if (p && p.id !== "UIRoot") path.push(nameOf(p));
+    var chg = el.closest(".changed") ? "\n  CHANGED vs code" : "";
+    var unk = el.closest("[data-unknown]");
+    lab.textContent = nameOf(el) + "  " + el.dataset.src + (path.length ? "\n  in " + path[0] : "") + chg + (unk ? "\n  UNKNOWN: " + unk.dataset.unknown : "");
+    lab.style.display = "block";
+    lab.style.left = Math.min(e.clientX + 14, window.innerWidth - lab.offsetWidth - 4) + "px";
+    lab.style.top = Math.min(e.clientY + 16, window.innerHeight - lab.offsetHeight - 4) + "px";
+    var r = el.getBoundingClientRect();
+    Object.assign(hov.style, { display: "block", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+  });
+  stage.addEventListener("mouseleave", function () { lab.style.display = hov.style.display = "none"; });
+
+  /* ---- toolbar ---- */
+  var ovlTimer = 0;
+  function pick(btns, b) { btns.forEach(function (x) { x.classList.toggle("on", x === b); }); }
+  var resBtns = document.querySelectorAll("[data-res]");
+  resBtns.forEach(function (b) { b.onclick = function () { var p = b.dataset.res.split("x"); S.W = +p[0]; S.H = +p[1]; pick(resBtns, b); layout(); }; });
+  var actBtns = document.querySelectorAll("#toolbar [data-act]");
+  actBtns.forEach(function (b) { b.onclick = function () { stage.dataset.act = b.dataset.act; pick(actBtns, b); layout(); }; });
+  var sl = document.getElementById("uiScale");
+  sl.oninput = function () { S.ui = +sl.value; document.getElementById("uiScaleVal").textContent = S.ui + " %"; layout(); };
+  function go(st) {
+    S.state = st; applyState(); layout();
+    clearTimeout(ovlTimer); ovlTimer = setTimeout(overlaps, 750); /* re-check once slide-in / drop-in animations are done */
+    try { localStorage.setItem("lpUiState2", st); } catch (e) {}
+  }
+  sel.onchange = function () { go(sel.value); };
+  function step(d) { var i = STATES.indexOf(S.state); go(STATES[(i + d + STATES.length) % STATES.length]); }
+  document.getElementById("prevState").onclick = function () { step(-1); };
+  document.getElementById("nextState").onclick = function () { step(1); };
+  document.addEventListener("keydown", function (e) { if (e.key === "]") step(1); if (e.key === "[") step(-1); });
+  document.getElementById("optOutline").onchange = function (e) { document.body.classList.toggle("dbg-outline", e.target.checked); };
+  document.getElementById("optIcons").onchange = function (e) { document.body.classList.toggle("dbg-icons", e.target.checked); };
+  document.getElementById("optChanged").onchange = function (e) { document.body.classList.toggle("dbg-changed", e.target.checked); };
+  document.getElementById("optOverlap").onchange = overlaps;
+  window.addEventListener("resize", layout);
+  window.lpGo = go;
+  window.lpRes = function (w, h) { S.W = w; S.H = h; layout(); };
+
+  try { var saved = localStorage.getItem("lpUiState2"); if (saved && STATES.indexOf(saved) >= 0) S.state = saved; } catch (e) {}
+  go(S.state);
+})();
+</script>
+</body>
+</html>

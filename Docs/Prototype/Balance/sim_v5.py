@@ -86,7 +86,7 @@ P = dict(
     # EconomyBalance.StarterUnits / StarterUnitWeightKg (ResourceManager.cs): 4 units at 75 +/- 3 kg
     starter_pigs=4, starter_w=(72.0, 78.0), starter_h=(0.9, 1.0), starter_s=(0.05, 0.15),
     # PenCostGrowthPerPen 1 = every further pen costs x2; PlantCostGrowthPerPlant 2.2 = every further plant x3.2
-    pen_cost=150, pen_growth=1.0, butcher_cost=250, plant_cost=250, plant_growth=2.2, act_cost=[1.0, 1.15, 1.3],  # BAL2: plant growth 1 -> 1.4; SIMPB: 1.4 -> 1.6; SIMPB2: 1.6 -> 2.2
+    pen_cost=150, pen_growth=1.0, butcher_cost=250, plant_cost=250, plant_growth=3.0, act_cost=[1.0, 1.15, 1.3],  # BAL2: plant growth 1 -> 1.4; SIMPB: 1.4 -> 1.6; SIMPB2: 1.6 -> 2.2; FIX3: 2.2 -> 3.0
     # Pen.cs
     pen_cap=9, max_density=1.5, autoship_interval=0.8,
     pen_start_feed=1,                                              # Pen.startFeed: 0 Filler, 1 Harvest Blend (code), 2 GrowMax
@@ -117,7 +117,7 @@ P = dict(
     # OrderManager.cs (rules simplified: rule numbers in brackets)
     slots=2, first_delay=12.0, stagger=40.0, refill=8.0,            # refillDelay: one delay after completion, decline and miss
     offer_window=25.0, first_offer_window=45.0,                     # [3] decline window; firstOfferWindow for the first timed offer
-    deadline=[180.0, 165.0, 110.0],                                 # [5] deadlinePerAct. BAL1: Act 3 115 -> 110; BAL3: Act 2 150 -> 165
+    deadline=[180.0, 165.0, 115.0],                                 # [5] deadlinePerAct. BAL1: Act 3 115 -> 110; BAL3: Act 2 150 -> 165; FIX3: Act 3 110 -> 115
     first_bonus=90.0, variation=0.15,                               # firstOrderBonusTime (first timed order)
     pay=[1.0, 0.85, 0.7], decline_quota=[3, 2, 0], tutorial_meat=2,  # [5] payFactorPerAct, [4] declineQuotaPerAct
     strike_limit=3, spot_factor=0.5,                                # [1] strikeLimit, [7] AutomationBalance.SpotPriceFactor

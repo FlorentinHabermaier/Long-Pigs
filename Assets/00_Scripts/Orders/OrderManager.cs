@@ -35,7 +35,7 @@ public class OrderManager : MonoBehaviour
     [Tooltip("Decline window: an offer not declined within this many seconds is accepted (rule 3). Its delivery clock runs from arrival either way.")]
     [SerializeField] private float offerWindow = 25f;
     [Tooltip("Time to deliver per act 1 / 2 / 3, counted from the order's arrival (rule 3).")]
-    [SerializeField] private Vector3 deadlinePerAct = new Vector3(180f, 165f, 110f); // Act 3 squeezes (ratchet). FE2: 100 -> 115; BAL1: 115 -> 110 with x3.8; BAL3: Act 2 150 -> 165 s (first-timers restock the whole farm at the start of Act 2; new units need ~2.5 min to market weight). SIMPB2 (x4.6, Fillet 9 s): every single Q3 order fits two belt-fed plants (largest Fillet 11 = 50 s); the extreme pair Fillet 11 + Sausage 32 needs ~99 s on two plants (split work) against 100-120 s, a typical pair (Fillet 10 + Sausage 28) ~90 s. A shorter deadline would break that, so the deadline stays
+    [SerializeField] private Vector3 deadlinePerAct = new Vector3(180f, 165f, 115f); // FIX3: Act 3 110 -> 115 s so the worst two-plant pair (~99 s) keeps ~6 s slack instead of ~1 s (dearer 2nd plant compensates, GameBootstrap.PlantCostGrowthPerPlant). Older: Act 3 squeezes (ratchet). FE2: 100 -> 115; BAL1: 115 -> 110 with x3.8; BAL3: Act 2 150 -> 165 s (first-timers restock the whole farm at the start of Act 2; new units need ~2.5 min to market weight). SIMPB2 (x4.6, Fillet 9 s): every single Q3 order fits two belt-fed plants (largest Fillet 11 = 50 s); the extreme pair Fillet 11 + Sausage 32 needs ~99 s on two plants (split work) against 100-120 s, a typical pair (Fillet 10 + Sausage 28) ~90 s. A shorter deadline would break that, so the deadline stays
     [Tooltip("Extra time for the first order of a run that has a deadline (the mandatory first order has none), so the player can learn the loop.")]
     [SerializeField] private float firstOrderBonusTime = 90f;
     [Tooltip("Decline window of the first timed offer (the opening screen is busy with greetings and the tutorial). " +
@@ -653,7 +653,10 @@ public class OrderManager : MonoBehaviour
         for (int i = orders.Count - 1; i >= 0; i--)
         {
             Order o = orders[i];
-            if (o.State == OrderState.Offered && !o.Mandatory) Accept(o);
+            if (o.State != OrderState.Offered || o.Mandatory) continue;
+            Accept(o);
+            o.OfferWindow = 0f; // card reads "no declines left" like an order that arrived accepted
+            RaiseNotice($"No declines left: \"{o.Client}\" is yours. {Order.FormatTime(o.TimeLeft)} left.", true);
         }
     }
 
