@@ -184,6 +184,7 @@ Transform:
   - {fileID: 330585546}
   - {fileID: 410087041}
   - {fileID: 832575519}
+  - {fileID: 684025989}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &214890708
@@ -396,6 +397,7 @@ GameObject:
   - component: {fileID: 330585545}
   - component: {fileID: 330585544}
   - component: {fileID: 330585547}
+  - component: {fileID: 330585548}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -521,6 +523,19 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
+--- !u!114 &330585548
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330585543}
+  m_Enabled: 0
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0e852d3a1d6cab449886455b563b7ea0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BlurEdgesController
+  blurMaterial: {fileID: 2100000, guid: e4e64e2af9acb3e42834bdb28fdf76dd, type: 2}
 --- !u!1 &355251575
 GameObject:
   m_ObjectHideFlags: 0
@@ -738,6 +753,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ResourceUI
   moneyText: {fileID: 1756832986}
   goodsText: {fileID: 1994807601}
+  flashDuration: 0.6
+  punchScale: 1.15
+  shakeDuration: 0.35
+  shakeAmplitude: 6
+  lowFeedMinutes: 2
+  shortfallCooldown: 1.5
+  showFloatingDeltas: 1
+  floatDuration: 1.1
+  floatDistance: 26
+  mergeWindow: 0.25
 --- !u!114 &455168157
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -818,7 +843,6 @@ MonoBehaviour:
   canvasRect: {fileID: 455168155}
   panel: {fileID: 214890709}
   infoText: {fileID: 1319905271}
-  worldOffset: {x: 0, y: 0.3, z: 0}
 --- !u!1 &466187123
 GameObject:
   m_ObjectHideFlags: 0
@@ -851,6 +875,56 @@ Transform:
   - {fileID: 455168155}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &684025988
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 684025989}
+  - component: {fileID: 684025990}
+  m_Layer: 0
+  m_Name: FocusDistance
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &684025989
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 684025988}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 122535048}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &684025990
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 684025988}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7055f7d6dd101e7458f016621aba46bb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DepthOfFieldController
+  mainCamera: {fileID: 330585545}
+  groundLayer:
+    serializedVersion: 2
+    m_Bits: 1
+  maxFocusDistance: 100
+  postProcessingVolume: {fileID: 832575518}
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -944,7 +1018,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 14f32a0110d154fc198e72546f178e33, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ResourceManager
-  startingMoney: 750
+  startingAmounts:
+  - type: 0
+    amount: 500
+  - type: 1
+    amount: 60
+  - type: 2
+    amount: 60
+  - type: 3
+    amount: 10
+  enableDebugKeys: 0
+  debugStep: 10
+  logChanges: 0
+  repeatFailureWindow: 2
 --- !u!1 &1010199924
 GameObject:
   m_ObjectHideFlags: 0
@@ -1226,6 +1312,8 @@ MonoBehaviour:
   buildingSystem: {fileID: 1329679276}
   viewCamera: {fileID: 330585545}
   grid: {fileID: 0}
+  demolishRefund: 0.5
+  messageDuration: 3
 --- !u!4 &1284068521
 Transform:
   m_ObjectHideFlags: 0
@@ -1427,6 +1515,21 @@ MonoBehaviour:
   previewPrefab: {fileID: 4037767506637768328, guid: a4808a1d4cc864ded9d3ee5cad05a2f5, type: 3}
   buildingPrefab: {fileID: 2050601046432777333, guid: 58b76234d9eec4c20a1656d977d385b5, type: 3}
   grid: {fileID: 1845040487}
+  costLabel: {fileID: 0}
+  costLabelOffset: {x: 24, y: -24}
+  fallbackCostLabel: 1
+  affordableColor: {r: 0.86, g: 0.9, b: 0.95, a: 1}
+  unaffordableColor: {r: 0.9, g: 0.36, b: 0.33, a: 1}
+  deniedFlashDuration: 1.2
+  shiftKeepsPlacing: 1
+  audioSource: {fileID: 0}
+  placedClip: {fileID: 0}
+  deniedClip: {fileID: 0}
+  debugKeysEnabled: 0
+  debugInstallStubKey: 95
+  debugAddMoneyKey: 96
+  debugStubStartMoney: 500
+  debugAddMoneyAmount: 100
 --- !u!1 &1756832984
 GameObject:
   m_ObjectHideFlags: 0
