@@ -36,8 +36,8 @@ public class RunScheduleConfig : ScriptableObject
     public List<ActDefinition> acts = new List<ActDefinition>
     {
         new ActDefinition { displayName = "Act 1", durationSeconds = 420f, targetMultiplier = 1.0f, orderDeadlineSeconds = 180f, orderPayFactor = 1f,    twoLineChance = 0f },
-        new ActDefinition { displayName = "Act 2", durationSeconds = 420f, targetMultiplier = 1.5f, orderDeadlineSeconds = 165f, orderPayFactor = 0.85f, twoLineChance = 0.5f },
-        new ActDefinition { displayName = "Act 3", durationSeconds = 360f, targetMultiplier = 4.6f, orderDeadlineSeconds = 115f, orderPayFactor = 0.7f,  twoLineChance = 1f },
+        new ActDefinition { displayName = "Act 2", durationSeconds = 420f, targetMultiplier = 1.3f, orderDeadlineSeconds = 165f, orderPayFactor = 0.85f, twoLineChance = 0.5f },
+        new ActDefinition { displayName = "Act 3", durationSeconds = 360f, targetMultiplier = 1.8f, orderDeadlineSeconds = 115f, orderPayFactor = 0.7f,  twoLineChance = 1f },
     };
 
     [Header("Announcements")]

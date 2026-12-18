@@ -40,8 +40,6 @@ public class ConveyorBelt : MonoBehaviour
     public bool IsJammed => stuckFor >= JamAfterSeconds && IsFault(BlockCause);
     /// <summary>Why the front item waits right now (None while the tile flows).</summary>
     public BeltBlock BlockCause { get; private set; }
-    /// <summary>The building at the exit of this tile when the cause is a building (refused / busy / no belts).</summary>
-    public Building BlockTarget => BlockCause == BeltBlock.None || BlockCause == BeltBlock.Queued ? null : cachedTarget;
     /// <summary>Seconds the front item has been refused for a fault cause (0 while it flows or only waits).</summary>
     public float StuckSeconds => stuckFor;
     public int ItemCount => items.Count;
@@ -242,7 +240,7 @@ public class ConveyorBelt : MonoBehaviour
         registered = false;
         ConveyorNetwork.Unregister(this);
         bool teardown = !gameObject.scene.isLoaded || ConveyorNetwork.ApplicationQuitting;
-        // Demolished: hand everything on so nothing silently vanishes (long pigs to the Harvestry queue, crates to stock).
+        // Demolished: hand everything on so nothing silently vanishes (long pigs to the Harvestry queue).
         foreach (BeltItem item in items)
         {
             if (teardown) item.DestroyView();
@@ -404,16 +402,6 @@ public class ConveyorBelt : MonoBehaviour
             : Vector3.Lerp(c, c + outDir * half, (p - 0.5f) * 2f);
     }
 
-    /// <summary>Takes the item at the exit edge off the belt (e.g. a building pulling input). Null when empty.</summary>
-    public BeltItem TakeFront()
-    {
-        if (items.Count == 0 || items[0].Progress < 1f) return null;
-        BeltItem it = items[0];
-        items.RemoveAt(0);
-        it.DestroyView();
-        return it;
-    }
-
     /// <summary>Status line for the selection panel.</summary>
     public string StatusText
     {
@@ -459,7 +447,7 @@ public class ConveyorBelt : MonoBehaviour
                 case BeltBlock.NoConsumer: return n + " takes no conveyors - lead it into a Harvestry";
                 case BeltBlock.Opposed: return "two conveyor tiles point at each other - turn one";
                 case BeltBlock.WrongCargo:
-                    return n + " does not take " + (front == null ? "this cargo" : front.IsUnit ? "long pigs" : LPNames.ProductName(front.Resource));
+                    return n + " does not take " + (front == null ? "this cargo" : "long pigs");
                 case BeltBlock.Refused: return n + " line is full";
                 default: return "nothing takes the long pig at the end";
             }

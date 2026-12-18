@@ -57,7 +57,6 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     /// <summary>Living units lighter than this are not accepted for processing (shared with PenPanelUI).</summary>
     public static float MinSlaughterWeightKg => GameConfig.Instance.PigBalance.minSlaughterKg;
 
-    public bool IsProcessing => current != null;
     public LongPigData CurrentPig => current;
     public int QueueLength => queue.Count;
     /// <summary>Units waiting plus the one on the line.</summary>
@@ -69,8 +68,6 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     public IReadOnlyCollection<LongPigData> Queue => queue;
     /// <summary>Expected Fresh Cuts from one unit at this Butcher (same formula as processing, without carry).</summary>
     public int EstimateMeat(LongPigData pig) => pig == null ? 0 : ComputeMeat(pig, out _);
-    /// <summary>Game seconds this Butcher needs for one unit.</summary>
-    public float EstimateSeconds(LongPigData pig) => pig == null ? 0f : ComputeDuration(pig);
     /// <summary>True when a conveyor leaves this Harvestry (unused: nothing leaves by conveyor any more).</summary>
     public bool HasOutputBelt => building != null && ConveyorNetwork.HasOutput(building);
     /// <summary>True when a belt brings units into this butcher.</summary>
@@ -92,9 +89,6 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
     /// <summary>Total Fresh Cut this Harvestry has put into stock this run.</summary>
     public int TotalFreshCut => totalFreshCut;
-
-    /// <summary>Fresh Cut from the last finished long pig (0 before the first).</summary>
-    public int LastYield => lastYield;
 
     // ------------------------------------------------------------------ static routing
 
@@ -181,7 +175,7 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     private readonly Queue<LongPigData> queue = new Queue<LongPigData>();
     private LongPigData current;
     private float timer, duration;
-    private int totalFreshCut, lastYield;
+    private int totalFreshCut;
     private bool runEnded;
     private bool isLive;          // false when instantiated as a placement preview
     private bool registered;
@@ -360,7 +354,6 @@ public class Butcher : MonoBehaviour, IBeltConsumer
         bool condemned = IsUnderweight(pig);
         int meat = ComputeMeat(pig, out int trimmed, meatCarry, out meatCarry);
         pig.Alive = false;
-        lastYield = meat;
         totalFreshCut += meat;
 
         // Plan 2.3: Fresh Cut goes straight into the inventory.
@@ -425,7 +418,7 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
     // ------------------------------------------------------------------ automation
 
-    /// <summary>Input conveyor: a long pig joins this line while the queue is short; crates and a closed line refuse.</summary>
+    /// <summary>Input conveyor: a long pig joins this line while the queue is short; a closed line refuses.</summary>
     public bool TryAcceptFromBelt(BeltItem item, ConveyorBelt from)
     {
         if (!isLive || runEnded || item == null || !item.IsUnit) return false;

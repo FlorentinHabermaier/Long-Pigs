@@ -32,8 +32,6 @@ public class BrokeRule : MonoBehaviour
     private bool warned;
     private bool fired;
 
-    /// <summary>Seconds the broke conditions have held so far (0 = farm is fine).</summary>
-    public float BrokeFor => brokeFor;
     /// <summary>True once this rule ended the run.</summary>
     public bool Fired => fired;
 

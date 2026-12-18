@@ -1460,11 +1460,6 @@ MonoBehaviour:
   audioSource: {fileID: 0}
   placedClip: {fileID: 0}
   deniedClip: {fileID: 0}
-  debugKeysEnabled: 0
-  debugInstallStubKey: 95
-  debugAddMoneyKey: 96
-  debugStubStartMoney: 500
-  debugAddMoneyAmount: 100
 --- !u!1 &1756832984
 GameObject:
   m_ObjectHideFlags: 0

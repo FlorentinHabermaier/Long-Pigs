@@ -231,25 +231,6 @@ public static class GameKeys
         }
     }
 
-    /// <summary>Rich-text key map grouped by context (TMP; ASCII only).</summary>
-    public static string KeyMapText(string keyColorHex, string contextColorHex, params string[] contexts)
-    {
-        var sb = new StringBuilder(1024);
-        string last = null;
-        foreach (Binding b in All)
-        {
-            if (contexts != null && contexts.Length > 0 && System.Array.IndexOf(contexts, b.Context) < 0) continue;
-            if (b.Context != last)
-            {
-                if (last != null) sb.Append('\n');
-                sb.Append("<b><color=#").Append(contextColorHex).Append('>').Append(b.Context).Append("</color></b>\n");
-                last = b.Context;
-            }
-            sb.Append("<color=#").Append(keyColorHex).Append('>').Append(b.Keys).Append("</color>  ").Append(b.Action).Append('\n');
-        }
-        return sb.ToString().TrimEnd('\n');
-    }
-
     /// <summary>Compact one-line-per-context list for a tooltip.</summary>
     public static string TooltipText()
     {

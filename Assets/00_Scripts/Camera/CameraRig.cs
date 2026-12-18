@@ -61,8 +61,6 @@ public class CameraRig : MonoBehaviour
     [SerializeField] private float groundY = -3f;
     [Tooltip("Fallback bounds (x, z min / max) when no BuildingGrid is found.")]
     [SerializeField] private Rect fallbackBounds = new Rect(-25f, -25f, 50f, 50f);
-    [Tooltip("How far (world units) the focus may go past the grid edge.")]
-    [SerializeField] private float edgeMargin = 2f;
 
     private Vector3 focus, targetFocus;
     private float distance, targetDistance;
@@ -86,7 +84,6 @@ public class CameraRig : MonoBehaviour
     private float jumpT, jumpDuration;
     private Vector3 jumpFromFocus, jumpToFocus;
     private float jumpFromDist, jumpToDist;
-
 
     public Vector3 Focus => focus;
     public float Distance => distance;
@@ -141,13 +138,6 @@ public class CameraRig : MonoBehaviour
         if (instant) Apply();
     }
 
-    /// <summary>Changes where Home recentres to.</summary>
-    public void SetHome(Vector3 worldPoint, float dist = -1f)
-    {
-        startFocus = worldPoint;
-        if (dist > 0f) startDistance = dist;
-    }
-
     public void ResetView(bool instant = false) => SetPose(startFocus, startDistance, instant);
 
     /// <summary>True while an eased <see cref="JumpTo(Vector3,float,float)"/> is running.</summary>
@@ -198,9 +188,6 @@ public class CameraRig : MonoBehaviour
         }
         StartJump(ground + offset, d, duration);
     }
-
-    /// <summary>Cancels a running jump (player input takes over).</summary>
-    public void CancelJump() => jumping = false;
 
     private void StartJump(Vector3 to, float dist, float duration)
     {
@@ -413,9 +400,6 @@ public class CameraRig : MonoBehaviour
         return buildSystem != null && (buildSystem.isPlacing || buildSystem.IsPlacingBelts);
     }
 
-    /// <summary>True while the left button is dragging the map.</summary>
-    public bool IsLeftDragging => leftWasDrag && dragging;
-
     /// <summary>
     /// A left click on the world: the left button was released this frame and that press did not become a map drag.
     /// World click handlers (selection, Butcher collect, Feed Store) use this instead of "pressed", so grabbing the map
@@ -423,9 +407,6 @@ public class CameraRig : MonoBehaviour
     /// </summary>
     public static bool WorldClickReleased(Mouse mouse) =>
         mouse != null && mouse.leftButton.wasReleasedThisFrame && (Instance == null || !Instance.leftWasDrag);
-
-    /// <summary>True while the right button is dragging the camera (other systems can ignore that right release).</summary>
-    public bool IsRightDragging => rightArmed && dragging;
 
     private void Apply()
     {

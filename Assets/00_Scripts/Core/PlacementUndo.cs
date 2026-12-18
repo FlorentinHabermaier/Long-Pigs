@@ -38,9 +38,6 @@ public class PlacementUndo : MonoBehaviour
 
     private void OnDestroy() { if (instance == this) instance = null; }
 
-    /// <summary>True while there is something to take back.</summary>
-    public static bool CanUndo => instance != null && instance.HasRecord && Time.unscaledTime - instance.lastTime <= WindowSeconds;
-
     private bool HasRecord => last.Count > 0 || lastTurns.Count > 0;
 
     /// <summary>Records one player placement (replaces the previous record).</summary>

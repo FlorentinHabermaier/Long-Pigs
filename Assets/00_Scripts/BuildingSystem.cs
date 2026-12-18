@@ -41,22 +41,8 @@ public partial class BuildingSystem : MonoBehaviour
     [SerializeField] private AudioClip placedClip;
     [SerializeField] private AudioClip deniedClip;
 
-    [Header("Debug (editor / development builds only)")]
-    [Tooltip("Off by default: F2/F3 collide with the Feed Store and Processing Plant debug keys.")]
-    [SerializeField] private bool debugKeysEnabled = false;
-    [Tooltip("If Services.Resources is null, this key installs a local stub wallet so costs can be tested.")]
-    [SerializeField] private Key debugInstallStubKey = Key.F2;
-    [Tooltip("Adds debug money to the debug wallet only (never to the real economy).")]
-    [SerializeField] private Key debugAddMoneyKey = Key.F3;
-    [SerializeField, Min(0)] private int debugStubStartMoney = 500;
-    [SerializeField, Min(0)] private int debugAddMoneyAmount = 100;
-
     /// <summary>Raised after a building was placed and paid for (building, money spent).</summary>
     public event Action<Building, int> BuildingPlaced;
-    /// <summary>Raised when the player tries to place a building they cannot afford (data, missing money).</summary>
-    public event Action<BuildingData, int> PlacementDenied;
-    /// <summary>Raised when a placement preview starts (data) or ends (null).</summary>
-    public event Action<BuildingData> PlacementChanged;
 
     /// <summary>Highest hotkey (keys 1..9); catalog entries beyond that are reachable via the build menu only.</summary>
     public const int MaxHotkeys = 9;
@@ -104,9 +90,6 @@ public partial class BuildingSystem : MonoBehaviour
         SelectBuilding(data, position);
     }
 
-    /// <summary>Cancels the running placement preview, if any.</summary>
-    public void CancelPlacement() => CancelPreview();
-
     /// <summary>The grid this system places on.</summary>
     public BuildingGrid Grid => grid;
 
@@ -139,42 +122,6 @@ public partial class BuildingSystem : MonoBehaviour
         return result;
     }
 
-    /// <summary>True when the footprint fits on free cells at <paramref name="minCell"/> (money not checked).</summary>
-    public bool CanPlaceAt(BuildingData data, Vector2Int minCell) =>
-        grid != null && grid.CanBuild(GetFootprintAt(data, minCell, out _));
-
-    /// <summary>
-    /// Places a building from code (automation, tutorial scripts) with its lowest footprint cell on
-    /// <paramref name="minCell"/>: pays the cost, occupies the cells and raises <see cref="BuildingPlaced"/>
-    /// exactly like a player click. Returns null when the site is blocked or the money is short.
-    /// </summary>
-    public Building TryPlaceAt(BuildingData data, Vector2Int minCell)
-    {
-        if (data == null || data.Model == null || grid == null || buildingPrefab == null) return null;
-        List<Vector3> cells = GetFootprintAt(data, minCell, out Vector3 rootPos);
-        if (!grid.CanBuild(cells)) return null;
-
-        int cost = data.CurrentCost;
-        if (!CanAfford(cost) || !TryPay(cost)) return null;
-
-        Building building = Instantiate(buildingPrefab, rootPos, Quaternion.identity);
-        building.Setup(data);
-        building.SetPaidCost(cost);
-        BuildingModel model = building.GetComponentInChildren<BuildingModel>();
-        List<Vector3> placed = model != null ? model.GetAllBuildingPositions() : cells;
-        if (!grid.TrySetBuilding(building, placed))
-        {
-            building.gameObject.SetActive(false);
-            Destroy(building.gameObject);
-            Refund(cost);
-            return null;
-        }
-        PlayClip(placedClip);
-        NameLabel.Attach(nameLabelPrefab, building);
-        BuildingPlaced?.Invoke(building, cost);
-        return building;
-    }
-
     // Only a modal blocks building. A player pause (Space) does not: planning while paused is the point of pausing.
     private static bool InputBlocked => InputGate.ModalOpen || InputGate.MenuOpen;
 
@@ -202,12 +149,12 @@ public partial class BuildingSystem : MonoBehaviour
     private int lastPlacementEndFrame = -1;
     private float deniedUntil = -1f;
     private DenyReason deniedReason = DenyReason.None;
-    private int lastShortfall;
     private bool pointerOverUI;
     private bool rightCancelArmed;
     private Vector2 rightCancelPos;
 
     private enum DenyReason { None, Money, Site }
+    private int lastShortfall;
     private bool warnedNoResources;
 
     public bool isPlacing =>
@@ -225,25 +172,11 @@ public partial class BuildingSystem : MonoBehaviour
         return slot >= 1 && slot <= list.Count ? list[slot - 1] : null;
     }
 
-    /// <summary>Placement cost of a hotkey slot (0 when the slot is empty or free).</summary>
-    public int GetCost(int slot)
-    {
-        BuildingData data = GetBuildingData(slot);
-        return data != null ? data.CurrentCost : 0;
-    }
-
-    /// <summary>Whether the building in a hotkey slot is affordable right now (true when no economy exists).</summary>
-    public bool CanAffordSlot(int slot) => CanAfford(GetCost(slot));
-
     private void Update()
     {
         Keyboard keyboard = Keyboard.current;
         Mouse mouse = Mouse.current;
         EnsurePortMarkers();
-
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        if (debugKeysEnabled) HandleDebugKeys(keyboard);
-#endif
 
         // A crisis memo, the end screen, the feed store or a pause owns the input: no ghost, no hotkeys.
         if (InputBlocked)
@@ -401,13 +334,10 @@ public partial class BuildingSystem : MonoBehaviour
 
     private void DenyPlacement()
     {
-        int cost = CurrentCost;
-        int money = GetMoney();
-        lastShortfall = Mathf.Max(0, cost - money);
+        lastShortfall = Mathf.Max(0, CurrentCost - GetMoney());
         deniedReason = DenyReason.Money;
         deniedUntil = Time.unscaledTime + deniedFlashDuration;
         PlayClip(deniedClip);
-        PlacementDenied?.Invoke(preview != null ? preview.Data : null, lastShortfall);
     }
 
     /// <summary>Click on an occupied or out-of-grid cell: no money involved, only feedback.</summary>
@@ -455,8 +385,7 @@ public partial class BuildingSystem : MonoBehaviour
     {
         if (warnedNoResources) return;
         warnedNoResources = true;
-        Debug.LogWarning($"BuildingSystem: Services.Resources is null - buildings are placed for free. " +
-                         $"Press Ctrl+Alt+{debugInstallStubKey} to install a debug wallet.", this);
+        Debug.LogWarning("BuildingSystem: Services.Resources is null - buildings are placed for free.", this);
     }
 
     // ---------- Feedback ----------
@@ -536,72 +465,6 @@ public partial class BuildingSystem : MonoBehaviour
         if (audioSource != null && clip != null) audioSource.PlayOneShot(clip);
     }
 
-    // ---------- Debug (compiled into editor and development builds only) ----------
-
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-    private void HandleDebugKeys(Keyboard keyboard)
-    {
-        if (keyboard == null) return;
-        // Debug keys need Ctrl+Alt (ui-spec 9.2): plain F2/F3 are the game-speed keys.
-        bool ctrl = keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed;
-        bool alt = keyboard.leftAltKey.isPressed || keyboard.rightAltKey.isPressed;
-        if (!ctrl || !alt) return;
-
-        if (debugInstallStubKey != Key.None && keyboard[debugInstallStubKey].wasPressedThisFrame)
-        {
-            if (Services.Resources == null)
-            {
-                Services.Resources = new DebugWallet(debugStubStartMoney);
-                Debug.Log($"BuildingSystem: debug wallet installed with ${debugStubStartMoney}.", this);
-            }
-            else
-            {
-                Debug.Log($"BuildingSystem: Services.Resources already set (Money = {GetMoney()}).", this);
-            }
-        }
-
-        if (debugAddMoneyKey != Key.None && keyboard[debugAddMoneyKey].wasPressedThisFrame)
-        {
-            // Free money only for the local test wallet, never for the real economy (keeps the ratchet intact).
-            if (Services.Resources is DebugWallet wallet)
-            {
-                wallet.Add(ResourceType.Money, debugAddMoneyAmount);
-                Debug.Log($"BuildingSystem: +${debugAddMoneyAmount} (Money = {GetMoney()}).", this);
-            }
-            else
-            {
-                Debug.Log("BuildingSystem: debug money only works with the debug wallet " +
-                          "(use the economy's own debug keys for the real ResourceManager).", this);
-            }
-        }
-    }
-
-    /// <summary>Minimal IResources stub used only for isolated testing when no real economy exists.</summary>
-    private sealed class DebugWallet : IResources
-    {
-        private readonly Dictionary<ResourceType, int> amounts = new();
-        public event Action Changed;
-
-        public DebugWallet(int startMoney) { amounts[ResourceType.Money] = startMoney; }
-
-        public int Get(ResourceType type) => amounts.TryGetValue(type, out int v) ? v : 0;
-
-        public void Add(ResourceType type, int amount)
-        {
-            amounts[type] = Mathf.Max(0, Get(type) + amount);
-            Changed?.Invoke();
-        }
-
-        public bool TrySpend(ResourceType type, int amount)
-        {
-            if (amount < 0 || Get(type) < amount) return false;
-            amounts[type] = Get(type) - amount;
-            Changed?.Invoke();
-            return true;
-        }
-    }
-#endif
-
     // ---------- Existing placement helpers ----------
 
     private bool TryGetMouseWorldPosition(Vector2 screenPosition, out Vector3 position)
@@ -628,7 +491,6 @@ public partial class BuildingSystem : MonoBehaviour
         deniedReason = DenyReason.None;
         preview = Instantiate(previewPrefab, position, Quaternion.identity);
         preview.Setup(data);
-        PlacementChanged?.Invoke(data);
     }
 
     private void CancelPreview()
@@ -639,7 +501,6 @@ public partial class BuildingSystem : MonoBehaviour
         preview.gameObject.SetActive(false);
         Destroy(preview.gameObject);
         preview = null;
-        PlacementChanged?.Invoke(null);
     }
 
     private void OnDestroy() => DestroyBeltGhosts();

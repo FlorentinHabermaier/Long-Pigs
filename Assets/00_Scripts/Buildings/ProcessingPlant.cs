@@ -34,9 +34,6 @@ public class ProcessingPlant : MonoBehaviour, IBeltConsumer
     /// <summary>True when at least one Butchery exists (processed products can be ordered).</summary>
     public static bool AnyExists => all.Count > 0;
 
-    /// <summary>Every Butchery can make every processed product: true when one exists and the product is processed.</summary>
-    public static bool AnyProduces(ResourceType product) => AnyExists && IsProduct(product);
-
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() => all.Clear();
 
@@ -69,8 +66,6 @@ public class ProcessingPlant : MonoBehaviour, IBeltConsumer
 
     /// <summary>Any change the panel shows: queue added / removed, item started, item finished.</summary>
     public event Action Changed;
-    /// <summary>Raised with the product whenever one unit is finished (already added to the inventory).</summary>
-    public event Action<ResourceType> ItemFinished;
 
     /// <summary>Seconds one unit of <paramref name="product"/> takes at this Butchery (level bonus included).</summary>
     public float SecondsFor(ResourceType product) => BaseSecondsOf(product) / SpeedMultiplier;
@@ -110,14 +105,8 @@ public class ProcessingPlant : MonoBehaviour, IBeltConsumer
     /// <summary>All items still to make (queued + running).</summary>
     public int DueTotal => queue.Count + (running ? 1 : 0);
 
-    /// <summary>Items waiting, not started yet.</summary>
-    public int QueuedCount => queue.Count;
-
     /// <summary>The item in production right now (null when idle or waiting for Fresh Cut).</summary>
     public ResourceType? CurrentItem => running ? runningItem : (ResourceType?)null;
-
-    /// <summary>The next item that will start (null when the queue is empty).</summary>
-    public ResourceType? HeadItem => queue.Count > 0 ? queue[0] : (ResourceType?)null;
 
     /// <summary>0..1 progress of the running item (0 when idle).</summary>
     public float Progress01 => running && duration > 0f ? Mathf.Clamp01(timer / duration) : 0f;
@@ -140,12 +129,6 @@ public class ProcessingPlant : MonoBehaviour, IBeltConsumer
             int have = Services.Resources != null ? Services.Resources.Get(ResourceType.Meat) : 0;
             return Mathf.Max(0, CostOf(queue[0]) - have);
         }
-    }
-
-    /// <summary>Fresh Cut all queued (not started) items will still need.</summary>
-    public int FreshCutNeededForQueue
-    {
-        get { int n = 0; foreach (ResourceType t in queue) n += CostOf(t); return n; }
     }
 
     public bool HasOutputBelt => building != null && ConveyorNetwork.HasOutput(building);
@@ -288,8 +271,7 @@ public class ProcessingPlant : MonoBehaviour, IBeltConsumer
         PlayClip(itemDoneClip);
 
         LPGameEvents.RaiseProductMade(product);
-        try { ItemFinished?.Invoke(product); }
-        catch (Exception e) { Debug.LogException(e, this); }
+
         RaiseChanged();
     }
 

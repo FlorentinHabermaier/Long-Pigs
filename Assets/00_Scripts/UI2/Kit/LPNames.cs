@@ -15,10 +15,6 @@ public static class LPNames
     /// <summary>Butchery products in panel order: Mince, Sausage, Steak.</summary>
     public static readonly ResourceType[] ProcessedProducts = { ResourceType.Mince, ResourceType.Sausage, ResourceType.Fillet };
 
-    /// <summary>Build menu order (= hotkeys 1..6).</summary>
-    public static readonly BuildingKind[] BuildOrder =
-        { BuildingKind.Pen, BuildingKind.Butcher, BuildingKind.Plant, BuildingKind.FeedStore, BuildingKind.Belt, BuildingKind.Dock };
-
     // ------------------------------------------------------------------------------------------------ products
 
     /// <summary>Display name: from the ProductDefinition / FeedDefinition in GameConfig, else the built-in name.</summary>
@@ -86,12 +82,6 @@ public static class LPNames
     {
         string configured = GameConfig.Instance.Feeds.Get(f).displayName;
         return string.IsNullOrEmpty(configured) ? DefaultProductName(DefaultFeedResource(f)) : configured;
-    }
-
-    public static string FeedIcon(FeedType f)
-    {
-        string configured = GameConfig.Instance.Feeds.Get(f).iconPath;
-        return string.IsNullOrEmpty(configured) ? (f == FeedType.GrowMax ? LPSprites.GrowMax : LPSprites.Feed) : configured;
     }
 
     /// <summary>Stock resource of a feed type (FeedDefinition.resource).</summary>

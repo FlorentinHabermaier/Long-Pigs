@@ -39,8 +39,6 @@ public class ShippingDock : MonoBehaviour, IBeltConsumer
 
     /// <summary>Auto-ship switched, an order shipped or stock sold.</summary>
     public event Action Changed;
-    /// <summary>Goods left the farm: product, units, money paid now, true = to an order (false = spot sale).</summary>
-    public event Action<ResourceType, int, int, bool> Shipped;
 
     /// <summary>Ships fulfilled accepted orders by itself (default on).</summary>
     public bool AutoShip
@@ -215,21 +213,12 @@ public class ShippingDock : MonoBehaviour, IBeltConsumer
 
     // ------------------------------------------------------------------ shipments
 
-    /// <summary>One shipment of this Dispatchery (newest first, max 5).</summary>
-    public struct Shipment { public ResourceType Product; public int Units; public int Money; public bool ToOrder; }
-
-    private readonly List<Shipment> recentShipments = new List<Shipment>();
-    public IReadOnlyList<Shipment> RecentShipments => recentShipments;
-
     private void Ship(ResourceType type, int units, int money, bool toOrder, bool popup)
     {
-        recentShipments.Insert(0, new Shipment { Product = type, Units = units, Money = money, ToOrder = toOrder });
-        if (recentShipments.Count > 5) recentShipments.RemoveAt(recentShipments.Count - 1);
         if (popup)
             SpawnPopup("+" + LPNames.Money(money) + "  (" + units + " " + LPNames.ProductName(type) + ")",
                 money > 0 ? colorMoney : colorNormal);
-        try { Shipped?.Invoke(type, units, money, toOrder); }
-        catch (Exception e) { Debug.LogException(e, this); }
+
         AutomationEvents.RaiseItemShipped(type, units, money, toOrder);
     }
 

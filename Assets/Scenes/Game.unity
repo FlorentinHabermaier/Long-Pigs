@@ -196,7 +196,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c3a3c61a549444661b903dc10ab8b56e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PenPanelUI
-  trendSampleSeconds: 4
   buyClip: {fileID: 0}
   sendClip: {fileID: 0}
   errorClip: {fileID: 0}
@@ -500,7 +499,6 @@ MonoBehaviour:
     y: -25
     width: 50
     height: 50
-  edgeMargin: 2
 --- !u!1 &351806100
 GameObject:
   m_ObjectHideFlags: 0
@@ -1513,7 +1511,6 @@ MonoBehaviour:
   debugStockKey: 99
   debugNextActKey: 100
   debugFastForwardKey: 101
-  useStubResourcesIfMissing: 1
 --- !u!1 &1125269040
 GameObject:
   m_ObjectHideFlags: 0
@@ -1690,11 +1687,6 @@ MonoBehaviour:
   audioSource: {fileID: 0}
   placedClip: {fileID: 0}
   deniedClip: {fileID: 0}
-  debugKeysEnabled: 0
-  debugInstallStubKey: 95
-  debugAddMoneyKey: 96
-  debugStubStartMoney: 500
-  debugAddMoneyAmount: 100
 --- !u!1 &1405457697
 GameObject:
   m_ObjectHideFlags: 0

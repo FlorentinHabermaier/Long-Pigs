@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// The few runtime-generated looks that have no model yet: the belt placement ghosts and the crate fallback of
-/// <see cref="BeltItem"/>. Tinted URP Lit materials (cached per colour, never saved) and collider-free cubes.
+/// Runtime-generated belt placement ghosts: tinted URP Lit materials (cached per colour, never saved)
+/// and collider-free cubes.
 /// </summary>
 public static class PlaceholderArt
 {
@@ -13,21 +13,6 @@ public static class PlaceholderArt
     public static readonly Color GhostOk    = new Color(0.47f, 0.72f, 0.62f);
     public static readonly Color GhostBad   = new Color(0.86f, 0.38f, 0.36f);
     public static readonly Color GhostReuse = new Color(0.55f, 0.64f, 0.78f);
-    public static readonly Color CrateWood  = new Color(0.62f, 0.56f, 0.47f);
-
-    /// <summary>Lid colour of a crate of the given product (Meat pink, Mince rose, Fillet cream, Sausage brown).</summary>
-    public static Color ProductColor(ResourceType type)
-    {
-        switch (type)
-        {
-            case ResourceType.Meat: return new Color(0.80f, 0.42f, 0.45f);
-            case ResourceType.Mince: return new Color(0.88f, 0.58f, 0.60f);
-            case ResourceType.Fillet: return new Color(0.93f, 0.85f, 0.74f);
-            case ResourceType.Sausage: return new Color(0.62f, 0.38f, 0.33f);
-            default: return new Color(0.70f, 0.72f, 0.75f);
-        }
-    }
-
     // ------------------------------------------------------------------ state
 
     private static readonly Dictionary<Color, Material> materialCache = new Dictionary<Color, Material>();

@@ -18,8 +18,6 @@ MonoBehaviour:
   rationsPerPig: 1
   freeFeedWithoutResources: 1
   growMaxDoseSeconds: 60
-  malnourishedAfterMinutes: 2
-  malnutritionRecoveryPerMinute: 1
   starvingWeightLossPerMinute: 10
   starvingHealthPerMinute: -0.25
   starvingStressPerMinute: 0.3

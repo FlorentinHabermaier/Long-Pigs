@@ -113,13 +113,6 @@ public class Pen : MonoBehaviour, IPen
 
     /// <summary>Pig added / removed / feed changed. Use for refreshing sprites and info panels.</summary>
     public event Action Changed;
-    public event Action<LongPigData> PigAdded, PigRemoved;
-    public event Action<FeedType> FeedChanged;
-    /// <summary>
-    /// A pig was refused because the pen is at its hard limit (UI can flash the pen and name the pig
-    /// via LongPigNames.DisplayName). The argument is the refused pig, or null for SpawnPig (no pig created).
-    /// </summary>
-    public event Action<LongPigData> Refused;
 
     // ---------- IPen ----------
 
@@ -139,7 +132,6 @@ public class Pen : MonoBehaviour, IPen
         {
             if (value != FeedType.Standard || feed == FeedType.Standard) return;
             feed = FeedType.Standard;
-            FeedChanged?.Invoke(feed);
             Changed?.Invoke();
         }
     }
@@ -150,7 +142,6 @@ public class Pen : MonoBehaviour, IPen
 
         if (IsFull)
         {
-            Refused?.Invoke(pig);
             return false;
         }
 
@@ -159,7 +150,6 @@ public class Pen : MonoBehaviour, IPen
         if (previous != null) previous.RemovePig(pig);
 
         pigs.Add(pig);
-        PigAdded?.Invoke(pig);
         Changed?.Invoke();
         CheckOverCapacity();
         return true;
@@ -168,7 +158,6 @@ public class Pen : MonoBehaviour, IPen
     public void RemovePig(LongPigData pig)
     {
         if (pig == null || !pigs.Remove(pig)) return;
-        PigRemoved?.Invoke(pig);
         Changed?.Invoke();
         CheckOverCapacity();
     }
@@ -184,11 +173,6 @@ public class Pen : MonoBehaviour, IPen
     }
 
     // ---------- Automation (auto-ship onto an output belt) ----------
-
-    /// <summary>Raised when Auto-ship turns on or off (UI 1.0: when an output belt appears / disappears).</summary>
-    public event Action<bool> AutoShipChanged;
-    /// <summary>A unit stepped onto the output belt.</summary>
-    public event Action<LongPigData> UnitAutoShipped;
 
     /// <summary>Shown when the toggle is disabled (no output belt).</summary>
     public const string NoBeltReason = "Needs an output belt: lay a conveyor from the pen's fence, pointing away from the pen.";
@@ -207,7 +191,7 @@ public class Pen : MonoBehaviour, IPen
     private bool autoShipAnnounced;      // AutomationEvents.RaiseAutoShipEnabled raised once per pen (first belt)
     private float beltPollTimer;
 
-    /// <summary>Polls the output belt (4 Hz) and raises AutoShipChanged / AutoShipEnabled on changes.</summary>
+    /// <summary>Polls the output belt (4 Hz) and announces when automation becomes available.</summary>
     private void PollOutputBelt(float dt)
     {
         beltPollTimer -= dt;
@@ -217,7 +201,6 @@ public class Pen : MonoBehaviour, IPen
         if (has == beltKnown) return;
         beltKnown = has;
         autoShipTimer = 0.2f;
-        AutoShipChanged?.Invoke(has);
         Changed?.Invoke();
         if (has && !autoShipAnnounced)
         {
@@ -229,23 +212,6 @@ public class Pen : MonoBehaviour, IPen
     /// <summary>True when a conveyor leaves this pen (Auto-ship possible).</summary>
     public bool HasOutputBelt => !isPreview && OwnerBuilding != null && ConveyorNetwork.HasOutput(OwnerBuilding);
 
-    /// <summary>Whether the toggle can be switched on, and why not.</summary>
-    public bool CanAutoShip(out string reason)
-    {
-        reason = HasOutputBelt ? null : NoBeltReason;
-        return reason == null;
-    }
-
-    /// <summary>Null when Auto-ship can run, else the reason for the disabled toggle / idle state.</summary>
-    public string AutoShipBlockedReason
-    {
-        get
-        {
-            if (!HasOutputBelt) return NoBeltReason;
-            return null;
-        }
-    }
-
     public static float AutoShipWeightMin => Balance.autoShipWeightMinKg;
     public static float AutoShipWeightMax => Balance.autoShipWeightMaxKg;
     private float autoShipWeightOverride = -1f;
@@ -253,7 +219,6 @@ public class Pen : MonoBehaviour, IPen
     /// <summary>
     /// Weight from which Auto-ship sends a unit, and this pen's market weight (ready ring, panel, classes). Defaults to
     /// PigBalance.marketKg; the inspector stepper sets a per-pen value (clamped to the PigBalance auto-ship range).
-    /// Raises AutoShipChanged so views refresh.
     /// </summary>
     public float AutoShipWeightKg
     {
@@ -263,7 +228,6 @@ public class Pen : MonoBehaviour, IPen
             float v = Mathf.Clamp(value, AutoShipWeightMin, AutoShipWeightMax);
             if (Mathf.Approximately(v, AutoShipWeightKg)) return;
             autoShipWeightOverride = v;
-            AutoShipChanged?.Invoke(beltKnown);
         }
     }
 
@@ -317,7 +281,6 @@ public class Pen : MonoBehaviour, IPen
 
         if (!belt.TryInsert(BeltItem.ForUnit(pick), belt.Direction)) return;
         RemovePig(pick);
-        UnitAutoShipped?.Invoke(pick);
         AutomationEvents.RaiseUnitAutoShipped(this, pick);
     }
 
@@ -343,12 +306,6 @@ public class Pen : MonoBehaviour, IPen
     /// </summary>
     public float Density => Capacity > 0 ? AliveCount / (float)Capacity : 0f;
 
-    /// <summary>Same as Density, named explicitly for readers who want to be sure corpses are excluded.</summary>
-    public float AliveDensity => Density;
-
-    /// <summary>Pigs.Count / Capacity including corpses (slot usage).</summary>
-    public float OccupiedDensity => Capacity > 0 ? pigs.Count / (float)Capacity : 0f;
-
     /// <summary>True when more LIVING pigs than Capacity. Other systems should raise stress / fights from this.</summary>
     public bool IsOvercrowded => AliveCount > Capacity;
 
@@ -357,8 +314,6 @@ public class Pen : MonoBehaviour, IPen
 
     /// <summary>Dead pigs still lying in the pen (block slots, not counted in Density).</summary>
     public int PendingDisposal => pigs.Count - AliveCount;
-
-    public int FreeSlots => Mathf.Max(0, HardLimit - pigs.Count);
 
     public int AliveCount
     {
@@ -378,7 +333,6 @@ public class Pen : MonoBehaviour, IPen
         if (isPreview) return null;
         if (IsFull)
         {
-            Refused?.Invoke(null);
             return null;
         }
 
@@ -396,7 +350,6 @@ public class Pen : MonoBehaviour, IPen
         if (isPreview) return null;
         if (IsFull)
         {
-            Refused?.Invoke(null);
             return null;
         }
         LongPigData pig = CreatePig(weight);

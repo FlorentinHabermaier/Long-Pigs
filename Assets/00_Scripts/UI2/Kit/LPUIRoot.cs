@@ -30,7 +30,6 @@ public class LPUIRoot : MonoBehaviour
 
     private static LPUIRoot instance;
 
-
     [Tooltip("Poll Esc and right-tap and walk the back stack (panel, build list, menu; nothing open -> pause menu).")]
     [SerializeField] private bool handleBackInput = true;
 
@@ -197,13 +196,6 @@ public class LPUIRoot : MonoBehaviour
     {
         float k = ScaleFactor;
         return new Vector2(screen.x / k, (Screen.height - screen.y) / k);
-    }
-
-    /// <summary>Canvas units (top-left origin) -> screen pixel (bottom-left origin).</summary>
-    public static Vector2 RefToScreen(Vector2 refPos)
-    {
-        float k = ScaleFactor;
-        return new Vector2(refPos.x * k, Screen.height - refPos.y * k);
     }
 
     /// <summary>

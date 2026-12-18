@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using UnityEngine;
 
@@ -19,10 +18,6 @@ public class FeedStore : MonoBehaviour
     [SerializeField, Range(0f, 1f)] private float sfxVolume = 0.8f;
     [Tooltip("Scale punch of the building model on a successful purchase.")]
     [SerializeField, Range(0f, 0.5f)] private float punchStrength = 0.12f;
-
-    [Header("Isolation")]
-    [Tooltip("If Services.Resources is null, use a local stub budget so the store stays testable.")]
-    [SerializeField] private bool useStubWhenNoResources = true;
 
     /// <summary>All stores in the scene.</summary>
     private static readonly System.Collections.Generic.List<FeedStore> stores =
@@ -48,8 +43,6 @@ public class FeedStore : MonoBehaviour
 
     /// <summary>True while the UI 1.0 building panel shows this store.</summary>
     public bool IsOpen => ownerBuilding != null && LPUI.OpenPanelBuilding == ownerBuilding;
-
-    public bool UsingStub => Services.Resources == null && useStubWhenNoResources;
 
     public static int CurrentAct => Mathf.Clamp(GameState.Act, 1, 3);
 
@@ -108,21 +101,10 @@ public class FeedStore : MonoBehaviour
         return Mathf.CeilToInt(GetSackPrice(type) / (float)Mathf.Max(1, offer.sackSize));
     }
 
-    public string GetDescription(FeedType type)
-    {
-        FeedDefinition offer = GetOffer(type);
-        return offer == null ? "" : offer.description;
-    }
-
     public static ResourceType ToResource(FeedType type) => Catalog.Get(type).resource;
 
-    /// <summary>Services.Resources, or the local stub when allowed. May return null.</summary>
-    public IResources GetResources()
-    {
-        if (Services.Resources != null)
-            return Services.Resources;
-        return useStubWhenNoResources ? FeedStoreStubResources.Instance : null;
-    }
+    /// <summary>The shared resource service, or null before it is initialized.</summary>
+    public IResources GetResources() => Services.Resources;
 
     // ------------------------------------------------------------------ buying
 
@@ -137,9 +119,6 @@ public class FeedStore : MonoBehaviour
         public int Spent;        // money spent
         public int Shortfall;    // money missing for one sack (TooPoor) or for the full order
     }
-
-    /// <summary>Fired after every purchase attempt (the UI and the tutorial listen).</summary>
-    public event Action<PurchaseResult> PurchaseAttempted;
 
     /// <summary>
     /// Buys up to <paramref name="sacks"/> sacks of a feed (one sack = one unit by default). If the full amount is
@@ -202,8 +181,7 @@ public class FeedStore : MonoBehaviour
         PlaySfx(ok ? purchaseClip : deniedClip);
         if (ok)
             Punch();
-        try { PurchaseAttempted?.Invoke(result); }
-        catch (Exception e) { Debug.LogException(e, this); }
+
         if (ok && offer != null)
             LPGameEvents.RaiseFeedBought(offer.feedType, result.Units, result.Spent);
         return result;

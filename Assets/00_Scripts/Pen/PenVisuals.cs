@@ -48,10 +48,7 @@ public class PenVisuals : MonoBehaviour
     [SerializeField] private TMP_FontAsset labelFont;
     [SerializeField] private LongPigVisualSettings settings = new LongPigVisualSettings();
 
-    [Header("Debug / isolation testing")]
-    [Tooltip("If no IPen is found, use an internal stub pen so this component can be tested alone (editor / dev builds only).")]
-    [SerializeField] private bool stubPenWhenMissing = false;
-    [SerializeField] private int stubCapacity = 8;
+    [Header("Debug")]
     [Tooltip("Ctrl + key debug keys (editor and development builds only, Ctrl without Shift/Alt). Off by default.")]
     [SerializeField] private bool debugKeys = false;
     [SerializeField] private Key debugAddPigKey = Key.P;
@@ -70,8 +67,6 @@ public class PenVisuals : MonoBehaviour
 
     /// <summary>Act whose labelling style is shown (1 = names, 2+ = IDs, 3 = glitches).</summary>
     public int VisibleAct => debugActOverride > 0 ? debugActOverride : Mathf.Clamp(currentAct, 1, 3);
-
-    public bool TryGetView(LongPigData pig, out LongPigView view) => views.TryGetValue(pig, out view);
 
     public Sprite GetSprite(PigCondition c)
     {
@@ -108,7 +103,6 @@ public class PenVisuals : MonoBehaviour
     private int currentAct = 1;
     private int debugActOverride;
     private bool isPreview;
-    private StubPen stub;
 
     private Sprite CustomSprite(PigCondition c)
     {
@@ -180,17 +174,7 @@ public class PenVisuals : MonoBehaviour
     {
         if (penSource is IPen fromField) { Pen = fromField; return; }
         IPen found = GetComponent<IPen>() ?? GetComponentInParent<IPen>() ?? GetComponentInChildren<IPen>();
-        if (found != null)
-        {
-            Pen = found;
-            if (stub != null) { ClearAllViews(); stub = null; }
-            return;
-        }
-        if (Pen == null && stubPenWhenMissing && (Application.isEditor || Debug.isDebugBuild))
-        {
-            stub = new StubPen(stubCapacity);
-            Pen = stub;
-        }
+        if (found != null) Pen = found;
     }
 
     private void RecomputeArea()
@@ -256,8 +240,8 @@ public class PenVisuals : MonoBehaviour
     {
         if (isPreview || container == null) return;
 
-        // Another task may add the IPen component later (or the stub may be replaced).
-        if (stub != null || Pen == null)
+        // The IPen component may be added after this visual component.
+        if (Pen == null)
         {
             penSearchTimer -= Time.deltaTime;
             if (penSearchTimer <= 0f) { penSearchTimer = 1f; ResolvePen(); }
@@ -330,15 +314,6 @@ public class PenVisuals : MonoBehaviour
             v.Tick(dt, area, groundY, crowding, active, cam, mousePos, hasMouse);
             if (v.IsFinished) leaving.RemoveAt(i);
         }
-    }
-
-    private void ClearAllViews()
-    {
-        foreach (LongPigView v in active) if (v != null) Destroy(v.gameObject);
-        foreach (LongPigView v in leaving) if (v != null) Destroy(v.gameObject);
-        active.Clear();
-        leaving.Clear();
-        views.Clear();
     }
 
     private void OnDrawGizmosSelected()
@@ -466,20 +441,4 @@ public class PenVisuals : MonoBehaviour
         return best;
     }
 
-    /// <summary>Minimal in-memory pen used only when no real IPen exists (isolation testing).</summary>
-    private sealed class StubPen : IPen
-    {
-        private readonly List<LongPigData> pigs = new List<LongPigData>();
-        public StubPen(int capacity) { Capacity = Mathf.Max(1, capacity); }
-        public IReadOnlyList<LongPigData> Pigs => pigs;
-        public int Capacity { get; }
-        public FeedType Feed { get; set; } = FeedType.Standard;
-        public bool TryAddPig(LongPigData pig)
-        {
-            if (pig == null || pigs.Count >= Capacity || pigs.Contains(pig)) return false;
-            pigs.Add(pig);
-            return true;
-        }
-        public void RemovePig(LongPigData pig) => pigs.Remove(pig);
-    }
 }

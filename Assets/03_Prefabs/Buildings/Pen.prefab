@@ -645,7 +645,6 @@ MonoBehaviour:
   warningClipCooldown: 20
   shrinkagePulseSeconds: 4
   enableDebug: 0
-  createStubPenIfMissing: 1
   debugFightKey: 16
   debugDiseaseKey: 23
   debugPlagueKey: 38
@@ -701,8 +700,6 @@ MonoBehaviour:
     strikeSeconds: 1.6
     corpseLingerSeconds: 6
     fadeSeconds: 0.45
-  stubPenWhenMissing: 0
-  stubCapacity: 8
   debugKeys: 0
   debugAddPigKey: 30
   debugCycleConditionKey: 29

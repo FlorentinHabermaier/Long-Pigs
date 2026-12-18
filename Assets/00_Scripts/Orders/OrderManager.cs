@@ -30,8 +30,6 @@ public class OrderManager : MonoBehaviour
     [SerializeField] private Key debugStockKey = Key.F6;
     [SerializeField] private Key debugNextActKey = Key.F7;
     [SerializeField] private Key debugFastForwardKey = Key.F8;
-    [Tooltip("If Services.Resources is null, use a local stub inventory so orders can be tested alone.")]
-    [SerializeField] private bool useStubResourcesIfMissing = true;
 
     private int slotCount = 2;
     private OrderBalanceConfig cfg;
@@ -49,17 +47,9 @@ public class OrderManager : MonoBehaviour
     /// <summary>Open orders (offered or accepted), at most SlotCount (+ the mandatory first contract from Act 2).</summary>
     public IReadOnlyList<Order> Orders => orders;
     public int SlotCount => slotCount;
-    /// <summary>Seconds until the next offer arrives in a free slot (0 if none pending).</summary>
-    public float NextOfferIn => pendingRefills.Count > 0 ? Mathf.Max(0f, pendingRefills[0]) : 0f;
-    public int FreeSlotsPending => pendingRefills.Count;
-    /// <summary>Seconds until the n-th pending refill (sorted, earliest first); -1 if none.</summary>
-    public float RefillIn(int index) => index >= 0 && index < pendingRefills.Count ? Mathf.Max(0f, pendingRefills[index]) : -1f;
     public int MissedCount { get; private set; }
     public int CompletedCount { get; private set; }
     public bool Running { get; private set; } = true;
-    /// <summary>False once time is up or the run ended: no new offers will arrive.</summary>
-    public bool AcceptingOrders => spawning;
-
     /// <summary>
     /// While true no new offers arrive (refill countdowns keep running and fire at once when released).
     /// The tutorial (M4 RunFlow / TutorialDirector) sets it. Open orders are not touched.
@@ -91,9 +81,6 @@ public class OrderManager : MonoBehaviour
         Changed?.Invoke();
     }
 
-    /// <summary>Fresh Cut allocated to / owed by ACCEPTED orders (processing must not eat it).</summary>
-    public int ReservedMeat => OpenDemand(ResourceType.Meat, false);
-
     /// <summary>
     /// In Act 1 Corporate only orders what the farm can make (Fresh Cut, processed goods once a Butchery exists);
     /// from Act 2 on it orders every product.
@@ -107,10 +94,6 @@ public class OrderManager : MonoBehaviour
     public float PayFactor(int act) => Schedule.Act(act)?.orderPayFactor ?? 1f;
     /// <summary>Chance of a second product line in the given act.</summary>
     private float TwoLineChance(int act) => Schedule.Act(act)?.twoLineChance ?? 0f;
-    /// <summary>Accept window of a regular offer in seconds.</summary>
-    public float AcceptWindow => Cfg.offerWindow;
-    /// <summary>Client of the mandatory first contract.</summary>
-    public string FirstContractClient => firstContractClient;
     /// <summary>Share of the order price a surplus unit earns at a Dispatchery.</summary>
     public float SpotShare => GameConfig.Instance.Automation.spotPriceFactor;
 
@@ -129,12 +112,8 @@ public class OrderManager : MonoBehaviour
 
     /// <summary>Any list / state change (new, accepted, declined, expired, shipped, missed, slot count, hold).</summary>
     public event Action Changed;
-    /// <summary>Some line's Ready value changed (stock moved). Cheap per-frame UI may ignore it and poll instead.</summary>
-    public event Action ReadinessChanged;
     /// <summary>Single-order feedback hooks for UI / audio.</summary>
-    public event Action<Order> OrderArrived, OrderAccepted, OrderDeclined, OrderFulfilled, OrderFailed;
-    /// <summary>An offer was withdrawn because its accept window ran out (also LPGameEvents.OrderExpired).</summary>
-    public event Action<Order> OrderExpired;
+    public event Action<Order> OrderArrived, OrderAccepted, OrderFulfilled;
 
     // ---- internals --------------------------------------------------------
 
@@ -147,7 +126,6 @@ public class OrderManager : MonoBehaviour
     private bool firstTimedGiven;   // the first offer WITH a deadline gets the learning help (bonus time, long window)
     private bool spawning = true;   // false once time is up (act 4) or the run ended
     private bool offersHeld;
-    private StubResources stub;
     private int offersSpawned;
 
     private static readonly string[][] ClientsPerAct =
@@ -277,12 +255,11 @@ public class OrderManager : MonoBehaviour
         }
 
         allocScratch.Clear();
-        bool dirty = false;
         foreach (var o in orders)
         {
             if (o.State == OrderState.Accepted) { allocScratch.Add(o); continue; }
             foreach (var l in o.Lines)
-                if (l.Ready != 0) { l.Ready = 0; dirty = true; }
+                l.Ready = 0;
         }
         if (allocScratch.Count > 1) allocScratch.Sort((a, b) => a.TimeLeft.CompareTo(b.TimeLeft));
 
@@ -294,11 +271,10 @@ public class OrderManager : MonoBehaviour
                 int have = idx >= 0 && idx < stockScratch.Length ? stockScratch[idx] : 0;
                 int ready = Mathf.Min(l.Amount, have);
                 if (idx >= 0 && idx < stockScratch.Length) stockScratch[idx] = have - ready;
-                if (l.Ready != ready) { l.Ready = ready; dirty = true; }
+                l.Ready = ready;
             }
         }
         allocScratch.Clear();
-        if (dirty) ReadinessChanged?.Invoke();
     }
 
     // ---- player actions ----------------------------------------------------
@@ -321,7 +297,6 @@ public class OrderManager : MonoBehaviour
     {
         if (!DeclineAllowed(order)) return false;
         CloseOrder(order, OrderState.Declined);
-        OrderDeclined?.Invoke(order);
         Changed?.Invoke();
         return true;
     }
@@ -401,21 +376,6 @@ public class OrderManager : MonoBehaviour
 
     // ---- automation queries (Dispatchery, Butchery) -----------------
 
-    /// <summary>The accepted order with a line of this product that still lacks stock and the least time left, or null.</summary>
-    public Order EarliestOpenOrder(ResourceType product)
-    {
-        Order best = null;
-        foreach (var o in orders)
-        {
-            if (!o.Wants(product)) continue;
-            if (best == null || o.TimeLeft < best.TimeLeft) best = o;
-        }
-        return best;
-    }
-
-    /// <summary>True when an accepted (or, with <paramref name="includeOffered"/>, offered) order has a line of this product.</summary>
-    public bool HasOpenOrderFor(ResourceType product, bool includeOffered) => OpenDemand(product, includeOffered) > 0;
-
     /// <summary>Units of this product asked for by accepted orders (offered ones too if asked), summed over all lines.</summary>
     public int OpenDemand(ResourceType product, bool includeOffered)
     {
@@ -434,13 +394,6 @@ public class OrderManager : MonoBehaviour
         ProductDefinition spec = FindSpec(product);
         if (spec == null) return 0;
         return Mathf.Max(1, Mathf.FloorToInt(spec.orderPricePerUnit * PayFactor(GameState.Act) * SpotShare));
-    }
-
-    /// <summary>Order price per unit before the act's pay factor.</summary>
-    public int BasePricePerUnit(ResourceType product)
-    {
-        ProductDefinition spec = FindSpec(product);
-        return spec != null ? spec.orderPricePerUnit : 0;
     }
 
     // ---- generation ----------------------------------------------------------
@@ -567,7 +520,6 @@ public class OrderManager : MonoBehaviour
     {
         o.Expired = true;
         CloseOrder(o, OrderState.Declined);
-        OrderExpired?.Invoke(o);
         LPGameEvents.RaiseOrderExpired(o);
     }
 
@@ -585,7 +537,6 @@ public class OrderManager : MonoBehaviour
         else penalty = 0;
         o.PenaltyPaid = penalty;
         CloseOrder(o, OrderState.Missed);
-        OrderFailed?.Invoke(o);
         GameEvents.OrderMissed?.Invoke();
         LPUI.Banner(penalty > 0 ? "ORDER MISSED " + LPNames.MoneyDelta(-penalty) : "ORDER MISSED", LPBannerKind.Bad);
     }
@@ -643,54 +594,7 @@ public class OrderManager : MonoBehaviour
         Changed?.Invoke();
     }
 
-    /// <summary>
-    /// The ratchet in numbers: "order volume x1.5, deadlines 2:45, pay per unit -15%".
-    /// </summary>
-    public string RatchetSummary(int act, float multiplier)
-    {
-        act = Mathf.Clamp(act, 1, 3);
-        int cut = Mathf.RoundToInt((1f - PayFactor(act)) * 100f);
-        string pay = cut > 0 ? $"pay per unit -{cut}%" : "full pay per unit";
-        return $"order volume x{multiplier.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)}, " +
-               $"deadlines {Order.FormatTime(BaseDeadline(act))}, {pay}";
-    }
-
-    // ---- resources (with stub fallback for isolated testing) ------------------------
-
-    private IResources Res
-    {
-        get
-        {
-            if (Services.Resources != null) return Services.Resources;
-            if (!useStubResourcesIfMissing) return null;
-            if (stub == null)
-            {
-                stub = new StubResources();
-                Debug.Log("OrderManager: Services.Resources is null, using a local stub inventory (F6 adds products).", this);
-            }
-            return stub;
-        }
-    }
-
-    /// <summary>Fallback inventory used only while no real resource service exists.</summary>
-    private class StubResources : IResources
-    {
-        private readonly Dictionary<ResourceType, int> values = new Dictionary<ResourceType, int>();
-        public event Action Changed;
-        public int Get(ResourceType type) => values.TryGetValue(type, out int v) ? v : 0;
-        public void Add(ResourceType type, int amount)
-        {
-            values[type] = Mathf.Max(0, Get(type) + amount);
-            Changed?.Invoke();
-        }
-        public bool TrySpend(ResourceType type, int amount)
-        {
-            if (amount < 0 || Get(type) < amount) return false;
-            values[type] = Get(type) - amount;
-            Changed?.Invoke();
-            return true;
-        }
-    }
+    private IResources Res => Services.Resources;
 
     // ---- debug ----------------------------------------------------------------
 

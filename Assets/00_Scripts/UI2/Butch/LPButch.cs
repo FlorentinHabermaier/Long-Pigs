@@ -129,9 +129,6 @@ public class LPButch : MonoBehaviour
     /// <summary>Butch shows a crisis (title, description; options by <see cref="LPCrisisPrompt"/>).</summary>
     public static bool InCrisis => Instance != null && Instance.inCrisis;
 
-    /// <summary>The dialogue box rect (null without Butch).</summary>
-    public static RectTransform BoxRect => Instance != null ? Instance.box : null;
-
     /// <summary>Crisis mode on: shows title + description right away (no typewriter). Current line comes back later.</summary>
     public static bool BeginCrisis(string title, string body, LPMood mood)
     {

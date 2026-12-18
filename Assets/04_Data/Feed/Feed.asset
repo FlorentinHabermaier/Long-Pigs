@@ -21,7 +21,7 @@ MonoBehaviour:
   pricePerSack: 3
   sackSize: 1
   profile:
-    weightGainPerMinute: 9
+    weightGainPerMinute: 12
     healthPerMinute: 0
     stressPerMinute: 0.02
   fightPressureBonus: 0

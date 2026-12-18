@@ -105,15 +105,7 @@ public class RunTracker : MonoBehaviour
     public int CoveredUp => coveredUp;
     public int OrdersMet => ordersMet;
     public int OrdersMissed => ordersMissed;
-    public int OrdersReceived => ordersReceived;
-    public int SentToButcher => sentToButcher;
     public bool RunEnded => runEnded;
-    public bool WasPromoted => promoted;
-    /// <summary>True when this run's manager replaced a terminated one.</summary>
-    public bool IsReplacementManager => wasReplacement;
-    /// <summary>First names of every body of this run (processed or died), in order. Unnamed bodies are not listed.</summary>
-    public IReadOnlyList<string> FirstNamesSeen => firstNames;
-
     /// <summary>Snapshot of the run so far (also valid mid-run, e.g. for a pause screen).</summary>
     public RunSummary BuildSummary()
     {

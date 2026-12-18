@@ -75,24 +75,13 @@ public class LongPigView : MonoBehaviour
     public bool IsLeaving { get; private set; }
     public bool IsFinished { get; private set; }
 
-    /// <summary>
-    /// Optional hook for other systems (e.g. a crisis) to force a look on a pig by id,
-    /// without needing to touch LongPigData. Pass null to clear.
-    /// </summary>
-    public static void SetForcedCondition(int pigId, PigCondition? condition)
-    {
-        if (condition.HasValue) forcedConditions[pigId] = condition.Value;
-        else forcedConditions.Remove(pigId);
-    }
-
     /// <summary>Maps raw pig data to a visible condition. Public so other systems can reuse the same reading.</summary>
     public static PigCondition Evaluate(LongPigData pig, LongPigVisualSettings s)
     {
         if (pig == null) return PigCondition.Normal;
         if (!pig.Alive) return PigCondition.Dead;
-        if (forcedConditions.TryGetValue(pig.Id, out PigCondition forced)) return forced;
 
-        // The simulation's reading (recent injuries, starvation, malnutrition) united with the raw thresholds,
+        // The simulation's reading (recent injuries, starvation) united with the raw thresholds,
         // so crisis damage written straight into LongPigData shows up as well.
         PenSimulation.Condition sim = PenSimulation.Condition.None;
         if (s.usePenSimulationConditions) PenSimulation.TryGetCondition(pig, out sim);
@@ -118,7 +107,6 @@ public class LongPigView : MonoBehaviour
 
     // ---------------------------------------------------------------- internals
 
-    private static readonly Dictionary<int, PigCondition> forcedConditions = new Dictionary<int, PigCondition>();
     private static readonly char[] glitchChars = { '#', '0', '1', '?', '_', '/' };
 
     private PenVisuals owner;

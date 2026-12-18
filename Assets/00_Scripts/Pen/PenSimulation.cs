@@ -12,13 +12,13 @@ using UnityEngine.InputSystem;
 /// Design notes (see Docs/Tasks/T05-pen-simulation.md):
 /// - There is no stable "humane" configuration. Defaults are tuned so that a pig shipped exactly at
 ///   market weight shows at least one visible condition during its life under every feed type and
-///   every density: Cheap = bony (malnourished) and often sick, Standard = agitated from confinement
-///   (and the most expensive per kg after GrowMax), GrowMax = hormonal aggression, then sickness / obesity.
+///   every density: Standard = agitated from confinement (and the most expensive per kg after GrowMax),
+///   GrowMax = hormonal aggression, then sickness / obesity.
 ///   Confinement stress rises the longer a pig is held, regardless of density. Low density only slows it.
 /// - Nothing here is a welfare score. The component only exposes per-pig visible conditions
 ///   (starving, underweight, obese, sick, injured, agitated) for the sprite / panel layers.
-///   Those layers should prefer GetCondition / TryGetCondition / ConditionChanged over deriving
-///   conditions from the raw LongPigData fields, because Starving, Injured and malnourishment are
+///   Those layers should prefer GetCondition / TryGetCondition over deriving
+///   conditions from the raw LongPigData fields, because Starving and Injured are
 ///   simulation state that is not stored in LongPigData.
 /// - All rates are "per minute of game time" so they are easy to reason about against a 20 minute run.
 /// </summary>
@@ -31,7 +31,7 @@ public class PenSimulation : MonoBehaviour
     {
         None        = 0,
         Starving    = 1 << 0,   // got no ration recently
-        Underweight = 1 << 1,   // visibly thin / bony (below underweightKg, or malnourished on Cheap feed)
+        Underweight = 1 << 1,   // visibly thin / bony (below underweightKg)
         Obese       = 1 << 2,   // visibly overfed
         Sick        = 1 << 3,   // low health
         Injured     = 1 << 4,   // recently hurt in a fight / crush
@@ -66,17 +66,6 @@ public class PenSimulation : MonoBehaviour
     [SerializeField] private bool logEvents = true;
 
     // ------------------------------------------------------------------ Public API (optional, contract stays the IPen/GameEvents)
-
-    /// <summary>Fired when a pig in this pen dies, after it was removed. GameEvents.PigDied is fired too.</summary>
-    public event Action<LongPigData> PigDiedHere;
-    /// <summary>Fired when a feeding could not feed every pig (true) or when feeding recovers (false).</summary>
-    public event Action<bool> FeedShortageChanged;
-    /// <summary>Fired when the stock of the current feed drops below / rises above what the next feeding needs.</summary>
-    public event Action<bool> StockLowChanged;
-    /// <summary>Fired when the visible conditions of a pig in this pen change (checked every tick and after feedings).</summary>
-    public event Action<LongPigData, Condition> ConditionChanged;
-    /// <summary>Same as ConditionChanged, for all pens. Lets a sprite / panel layer subscribe once without finding the pen.</summary>
-    public static event Action<LongPigData, Condition> AnyConditionChanged;
 
     private static readonly List<PenSimulation> active = new List<PenSimulation>();
 
@@ -146,9 +135,6 @@ public class PenSimulation : MonoBehaviour
     /// <summary>Market weight of this pen: the pen's Auto-ship weight (per-pen stepper), else PigBalance.marketKg.
     /// Ring, panel classes, Auto-ship and MarketReady all use this one value.</summary>
     public float MarketWeightKg => MarketWeightOf(pen);
-    /// <summary>Seconds one GrowMax dose lasts (game time).</summary>
-    public float GrowMaxDoseSeconds => Cfg.growMaxDoseSeconds;
-
     /// <summary>Market weight of a pen (per-pen Auto-ship weight, else PigBalance.marketKg).</summary>
     public static float MarketWeightOf(IPen pen) => pen is global::Pen p ? p.AutoShipWeightKg : SharedBalance.marketKg;
 
@@ -168,11 +154,9 @@ public class PenSimulation : MonoBehaviour
         public float LastFedTime;
         public float TimeInPen;
         public float LastInjuryTime = -999f;
-        public float CheapMinutes;          // malnutrition counter
         public float PendingDamage;         // fight damage received this tick
         public float PendingStress;         // stress from being bitten this tick
         public bool HitThisTick;
-        public Condition LastCondition;
         public float GrowMaxUntil = -1f;    // simTime until which the GrowMax dose works (UI 1.0)
     }
 
@@ -180,7 +164,6 @@ public class PenSimulation : MonoBehaviour
     private readonly Dictionary<LongPigData, PigState> states = new Dictionary<LongPigData, PigState>();
     private readonly List<LongPigData> scratch = new List<LongPigData>();
     private readonly List<LongPigData> dead = new List<LongPigData>();
-    private readonly List<LongPigData> notify = new List<LongPigData>();
     private float tickTimer;
     private float starveCheckTimer;
     private bool hungryBannerShown;
@@ -270,7 +253,6 @@ public class PenSimulation : MonoBehaviour
         {
             stockLow = low;
             if (logEvents && low) Debug.Log($"[PenSimulation] {name}: {pen.Feed} stock will not cover the next feeding ({RationsNeededPerFeeding} needed).", this);
-            StockLowChanged?.Invoke(low);
         }
     }
 
@@ -285,7 +267,7 @@ public class PenSimulation : MonoBehaviour
         Condition c = Condition.None;
         PigState s = GetState(pig);
         if (IsStarving(s)) c |= Condition.Starving;
-        if (pig.Weight < b.underweightKg || s.CheapMinutes >= k.malnourishedAfterMinutes) c |= Condition.Underweight;
+        if (pig.Weight < b.underweightKg) c |= Condition.Underweight;
         if (pig.Weight > b.obeseKg) c |= Condition.Obese;
         if (pig.Health < b.sickHealthThreshold) c |= Condition.Sick;
         if (simTime - s.LastInjuryTime < k.injuredDisplaySeconds) c |= Condition.Injured;
@@ -346,7 +328,6 @@ public class PenSimulation : MonoBehaviour
         if (logEvents) Debug.Log($"[PenSimulation] {name}: fed {fed}/{scratch.Count}.", this);
         hungryBannerShown = false;
         UpdateStarving();
-        RaiseConditionChanges();
         return fed;
     }
 
@@ -363,7 +344,6 @@ public class PenSimulation : MonoBehaviour
             LPUI.Banner(((bld != null ? InspectorNames.Of(bld) : "A pen") + " is starving - feed it").ToUpperInvariant(), LPBannerKind.Bad);
         }
         else if (starving == 0) hungryBannerShown = false;
-        if (starving > 0) RaiseConditionChanges();
     }
 
     private void Tick(float minutes)
@@ -442,9 +422,6 @@ public class PenSimulation : MonoBehaviour
                 dStress = profile.stressPerMinute;
             }
 
-            // Malnutrition counter (Filler is gone, so it only recovers; kept for old saves / debug pigs).
-            s.CheapMinutes = Mathf.Max(0f, s.CheapMinutes - k.malnutritionRecoveryPerMinute * minutes);
-
             // Density
             if (crowding > 0f) dStress += k.crowdingStressPerMinute * crowding;
             else dStress -= k.spaceReliefPerMinute;
@@ -470,7 +447,6 @@ public class PenSimulation : MonoBehaviour
         }
 
         foreach (var pig in dead) Kill(pig);
-        RaiseConditionChanges();
     }
 
     /// <summary>The lightest living pen-mate that is not agitated itself, or null if there is none.</summary>
@@ -485,24 +461,6 @@ public class PenSimulation : MonoBehaviour
         return best;
     }
 
-    private void RaiseConditionChanges()
-    {
-        if (pen == null) return;
-        // Snapshot: listeners may add or remove pigs.
-        notify.Clear();
-        foreach (var p in pen.Pigs) if (p != null && p.Alive) notify.Add(p);
-        foreach (var pig in notify)
-        {
-            if (!states.ContainsKey(pig) || !pig.Alive) continue;
-            PigState s = GetState(pig);
-            Condition c = GetCondition(pig);
-            if (c == s.LastCondition) continue;
-            s.LastCondition = c;
-            ConditionChanged?.Invoke(pig, c);
-            AnyConditionChanged?.Invoke(pig, c);
-        }
-    }
-
     private void Kill(LongPigData pig)
     {
         pig.Alive = false;
@@ -510,11 +468,8 @@ public class PenSimulation : MonoBehaviour
         Condition cause = DescribeCause(pig);
         pen.RemovePig(pig);
         states.Remove(pig);
-        ConditionChanged?.Invoke(pig, Condition.None);
-        AnyConditionChanged?.Invoke(pig, Condition.None);
         if (logEvents)
             Debug.Log($"[PenSimulation] Shrinkage recorded in {name}: {Label(pig)} ({cause}). Please adjust inventory.", this);
-        PigDiedHere?.Invoke(pig);
         GameEvents.PigDied?.Invoke(pig);
     }
 
@@ -539,7 +494,6 @@ public class PenSimulation : MonoBehaviour
             if (shortage) Debug.Log($"[PenSimulation] {name}: ration shortfall, {unfed} unit(s) skipped this feeding ({pen.Feed}).", this);
             else Debug.Log($"[PenSimulation] {name}: rations restored.", this);
         }
-        FeedShortageChanged?.Invoke(shortage);
     }
 
     // ------------------------------------------------------------------ GrowMax dose (UI 1.0, plan 2.2)
@@ -549,25 +503,6 @@ public class PenSimulation : MonoBehaviour
     {
         if (pig == null || !pig.Alive || !states.TryGetValue(pig, out var s)) return false;
         return s.GrowMaxUntil > simTime;
-    }
-
-    /// <summary>Seconds of the pig's GrowMax dose left (0 when not dosed).</summary>
-    public float GrowMaxSecondsLeft(LongPigData pig)
-    {
-        if (pig == null || !states.TryGetValue(pig, out var s)) return 0f;
-        return Mathf.Max(0f, s.GrowMaxUntil - simTime);
-    }
-
-    /// <summary>Living pigs currently under a GrowMax dose.</summary>
-    public int GrowMaxActiveCount
-    {
-        get
-        {
-            if (pen == null) return 0;
-            int n = 0;
-            foreach (var p in pen.Pigs) if (IsOnGrowMax(p)) n++;
-            return n;
-        }
     }
 
     /// <summary>Living pigs that would take a dose right now (not already under GrowMax) = doses one click needs.</summary>
@@ -617,7 +552,6 @@ public class PenSimulation : MonoBehaviour
         }
         if (logEvents) Debug.Log($"[PenSimulation] {name}: GrowMax dosed {given}/{candidates.Count}.", this);
         LPGameEvents.RaiseGrowMaxDosed(pen as global::Pen, given);
-        RaiseConditionChanges();
         return given;
     }
 
@@ -635,7 +569,7 @@ public class PenSimulation : MonoBehaviour
     }
 
     /// <summary>
-    /// Class of any pig. Uses the simulation that holds it (starving / injured / malnourished are sim state); a pig in no
+    /// Class of any pig. Uses the simulation that holds it (starving / injured are sim state); a pig in no
     /// simulation is classed from its raw data (health, weight).
     /// </summary>
     public static PigClass Classify(LongPigData pig)

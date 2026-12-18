@@ -41,7 +41,7 @@ public class FeedDefinition : ScriptableObject
     [Min(1)] public int sackSize = 1;
 
     [Header("Growth (per minute, while fed)")]
-    public FeedGrowthProfile profile = new FeedGrowthProfile(9f, 0f, 0.02f);
+    public FeedGrowthProfile profile = new FeedGrowthProfile(12f, 0f, 0.02f);
 
     [Header("Crisis modifiers")]
     [Tooltip("Extra fight pressure on pens with this feed.")]
@@ -72,7 +72,7 @@ public class FeedDefinition : ScriptableObject
                 d.soldInStore = true;
                 d.pricePerSack = 15;
                 d.sackSize = 1;
-                d.profile = new FeedGrowthProfile(18f, -0.06f, 0.25f);
+                d.profile = new FeedGrowthProfile(22f, -0.06f, 0.25f);
                 d.fightPressureBonus = 0.15f;
                 d.diseasePressureBonus = 0.1f;
                 d.unrestPerMinuteByAct = new[] { 0f, 0.6f, 0.9f };

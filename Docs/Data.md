@@ -35,7 +35,7 @@ Alle Kern-Balancewerte von Long Pigs liegen als ScriptableObject-Assets vor. Jed
 | EconomyConfig | `Assets/04_Data/Economy/` | Startgeld ($1000), Startfutter (40 Feed, 4 GrowMax), Abriss-Rückerstattung (50 %), Undo-Fenster (10 s) |
 | OrderBalanceConfig | `Assets/04_Data/Economy/` | Order-Timing, erster Vertrag, Variation, Strafe bei Verpassen, Rundungen, Mindestbelohnung |
 | AutomationConfig | `Assets/04_Data/Economy/` | Belt-Tempo, Item-Abstand, Stau-Zeiten, Spot-Preis-Faktor (0.5), Auto-Ship-Intervalle |
-| RunScheduleConfig | `Assets/04_Data/Economy/` | Akte (Dauer, Ziel-Multiplikator 1 / 1.5 / 4.6, Order-Deadline, Pay-Faktor, Zwei-Zeilen-Chance), Ankündigungszeit, Zeit-Meilensteine („5 MINUTES LEFT“ …) |
+| RunScheduleConfig | `Assets/04_Data/Economy/` | Akte (Dauer, Ziel-Multiplikator 1 / 1.3 / 1.8 (skaliert Auftragsmengen und Krisenkosten), Order-Deadline, Pay-Faktor, Zwei-Zeilen-Chance), Ankündigungszeit, Zeit-Meilensteine („5 MINUTES LEFT“ …) |
 | RunRulesConfig | `Assets/04_Data/Economy/` | Order-Slots (Tutorial 1 / Run 2), Starter-Pigs (4 × 75 kg), Pleite-Regel |
 | GameConfig | `Assets/Resources/` | Wurzel, verweist auf alle obigen Assets |
 

@@ -48,11 +48,6 @@ public class RunFlow : MonoBehaviour
     private int pendingStarterFrames;
     private int milestonesShown;
 
-    /// <summary>True when this run started with the tutorial.</summary>
-    public bool TutorialRun => tutorialRun;
-    /// <summary>True once the 20:00 clock was started in this run.</summary>
-    public bool IsClockStarted => clockStarted;
-
     // ---------------------------------------------------------------- lifecycle
 
     private void Awake()

@@ -37,9 +37,6 @@ public partial class BuildingSystem
     private bool beltModeActive;
     private string beltLabel;
 
-    /// <summary>Raised after a belt drag was committed (new tiles, re-routed tiles).</summary>
-    public event System.Action<int, int> BeltsPlaced;
-
     /// <summary>True when the catalog entry is a conveyor tile.</summary>
     public bool IsBeltData(BuildingData data)
     {
@@ -247,8 +244,6 @@ public partial class BuildingSystem
         if (placed > 0 || rerouted > 0)
         {
             PlayClip(placedClip);
-            try { BeltsPlaced?.Invoke(placed, rerouted); }
-            catch (System.Exception e) { Debug.LogException(e, this); }
             AutomationEvents.RaiseBeltPlaced(placed, rerouted);
         }
         if (poor > 0)
@@ -258,7 +253,6 @@ public partial class BuildingSystem
             deniedReason = DenyReason.Money;
             deniedUntil = Time.unscaledTime + deniedFlashDuration;
             PlayClip(deniedClip);
-            PlacementDenied?.Invoke(data, lastShortfall);
         }
         else if (placed == 0 && rerouted == 0 && blocked > 0)
         {

@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Globalization;
-using System.Reflection;
 using System.Text;
 using UnityEngine;
 
@@ -32,8 +31,6 @@ public sealed class BuildingRef
     public ShippingDock Dock;
     public ConveyorBelt Belt;
 
-    private Vector3 anchor;
-    private bool anchorCached;
     private Bounds bounds;
     private bool boundsCached;
 
@@ -84,21 +81,6 @@ public sealed class BuildingRef
              : Dock != null ? BuildingKind.Dock
              : Belt != null ? BuildingKind.Belt
              : BuildingKind.Unknown;
-    }
-
-    /// <summary>Top centre of the building model (cached: buildings never move).</summary>
-    public Vector3 Anchor
-    {
-        get
-        {
-            if (!anchorCached && Building != null)
-            {
-                anchor = Building.GetUIAnchorPosition();
-                // The model may not exist on the very first frame (anchor == root); retry until it does.
-                anchorCached = (anchor - Building.transform.position).sqrMagnitude > 0.0001f;
-            }
-            return anchor;
-        }
     }
 
     /// <summary>World bounds of all renderers (cached), for the selection outline.</summary>
@@ -154,8 +136,6 @@ public static class InspectorNames
 
     /// <summary>Feed names (one name per feed everywhere). ASCII only.</summary>
     public static string Feed(FeedType f) => LPNames.FeedName(f);
-    public static string FeedShort(FeedType f) => LPNames.FeedName(f);
-
     public static string Unit(bool plural) => plural ? "long pigs" : "long pig";
 
     public static string Count(int n, string one, string many) => n.ToString(CultureInfo.InvariantCulture) + " " + (n == 1 ? one : many);
@@ -181,9 +161,6 @@ public sealed class BeltRun
     public int Count => Tiles.Count;
     public ConveyorBelt First => Tiles.Count > 0 ? Tiles[0] : null;
     public ConveyorBelt Last => Tiles.Count > 0 ? Tiles[Tiles.Count - 1] : null;
-
-    /// <summary>True when a tile of the run is jammed (a fault that does not clear by itself).</summary>
-    public bool AnyBlocked => FirstJammed != null;
 
     /// <summary>The first jammed tile in travel order (the root of the jam), or null.</summary>
     public ConveyorBelt FirstJammed
@@ -251,51 +228,20 @@ public sealed class BeltRun
         return null;
     }
 
-    /// <summary>Where items leaving <paramref name="building"/> end up (first output belt), or null.</summary>
-    public static Building DestinationOf(Building building, List<ConveyorBelt> scratch)
+    /// <summary>Long pigs riding this connected conveyor run.</summary>
+    public int UnitCount
     {
-        if (building == null) return null;
-        ConveyorNetwork.GetOutputs(building, scratch);
-        if (scratch.Count == 0) return null;
-        return From(scratch[0]).Destination;
-    }
-
-    /// <summary>Where items entering <paramref name="building"/> come from (first input belt), or null.</summary>
-    public static Building SourceOf(Building building, List<ConveyorBelt> scratch)
-    {
-        if (building == null) return null;
-        ConveyorNetwork.GetInputs(building, scratch);
-        if (scratch.Count == 0) return null;
-        return From(scratch[0]).Source;
-    }
-
-    /// <summary>"3 units, 2 crates Mince (10)" for the items riding this run.</summary>
-    public string Cargo(out int units, out int crates)
-    {
-        units = 0; crates = 0;
-        int meat = 0, mince = 0, fillet = 0, sausage = 0;
-        foreach (var t in Tiles)
+        get
         {
-            if (t == null) continue;
-            foreach (var it in t.Items)
+            int units = 0;
+            foreach (var tile in Tiles)
             {
-                if (it == null) continue;
-                if (it.IsUnit) { units++; continue; }
-                crates++;
-                switch (it.Resource)
-                {
-                    case ResourceType.Meat: meat += it.Amount; break;
-                    case ResourceType.Mince: mince += it.Amount; break;
-                    case ResourceType.Fillet: fillet += it.Amount; break;
-                    case ResourceType.Sausage: sausage += it.Amount; break;
-                }
+                if (tile == null) continue;
+                foreach (var item in tile.Items)
+                    if (item != null && item.IsUnit) units++;
             }
+            return units;
         }
-        var sb = new StringBuilder();
-        if (units > 0) sb.Append(InspectorNames.Count(units, InspectorNames.Unit(false), InspectorNames.Unit(true)));
-        void Add(int n, ResourceType t) { if (n <= 0) return; if (sb.Length > 0) sb.Append(", "); sb.Append(n).Append(' ').Append(Order.ProductName(t)); }
-        Add(meat, ResourceType.Meat); Add(mince, ResourceType.Mince); Add(fillet, ResourceType.Fillet); Add(sausage, ResourceType.Sausage);
-        return sb.Length == 0 ? "Empty" : sb.ToString();
     }
 
     /// <summary>Money refunded when every tile of the run is demolished.</summary>
@@ -358,10 +304,4 @@ public static class FeedStats
         return sb.ToString();
     }
 
-    public static string SideEffect(FeedType f) =>
-        f == FeedType.GrowMax ? "Fastest gain. Heart strain, aggression, legs give out when heavy."
-        : "Steady, sensible gain. Boredom still sets in.";
-
-    public static string TimeLeftText(float seconds) =>
-        float.IsInfinity(seconds) ? "not in use" : seconds <= 0f ? "out" : LPNames.Time(seconds) + " left";
 }

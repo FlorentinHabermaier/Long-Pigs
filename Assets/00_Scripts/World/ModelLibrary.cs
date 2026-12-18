@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Runtime loader for the few models that are still spawned from code (the long pigs and the belt crates) out of
+/// Runtime loader for the few models that are still spawned from code (the long pigs) out of
 /// <c>Assets/Resources/Models/&lt;id&gt;.fbx</c>: instantiated as a child named "Model" and fitted by their mesh bounds.
 /// Buildings, conveyors, the floor and the name plaque are prefabs / scene objects and do not come through here.
 /// Orientation and size fixes live in ONE place: <see cref="Tunes"/> below.
@@ -31,20 +31,15 @@ public static class ModelLibrary
     }
 
     /// <summary>
-    /// Orientation / scale table. Keys are model ids (file names) or "Props/&lt;part&gt;" for the parts of Props.fbx.
+    /// Orientation / scale table. Keys are model ids (file names).
     /// LongPig is authored 0.79 x 0.57 x 1.00 m (front = Blender -Y, ground centre pivot).
     /// </summary>
     public static readonly Dictionary<string, Tune> Tunes = new Dictionary<string, Tune>
     {
         { "LongPig",            new Tune(180f) },
-        { "Props/BeltCrate",    new Tune(0f) },
     };
 
     public static Tune TuneFor(string key) => Tunes.TryGetValue(key, out Tune t) ? t : new Tune(180f);
-
-    /// <summary>The automatic fit keeps the authored size when the model already fits and is at most this much
-    /// smaller than the footprint allows (so the modellers' exact proportions survive); otherwise it rescales.</summary>
-    private const float KeepAuthoredSizeUpTo = 1.25f;
 
     // ------------------------------------------------------------------ loading
 
@@ -76,15 +71,6 @@ public static class ModelLibrary
         return go;
     }
 
-    /// <summary>A named descendant of a loaded model (e.g. "BeltCrate" inside Props), or null.</summary>
-    public static GameObject LoadPart(string id, string part)
-    {
-        GameObject root = Load(id);
-        if (root == null) return null;
-        Transform t = FindDeep(root.transform, part);
-        return t != null ? t.gameObject : null;
-    }
-
     /// <summary>Instantiates <paramref name="source"/> under <paramref name="parent"/> at local identity + the table's yaw.</summary>
     public static GameObject Spawn(GameObject source, Transform parent, string tuneKey, string name = "Model")
     {
@@ -98,25 +84,6 @@ public static class ModelLibrary
         t.localScale = Vector3.one;
         EnsureTextures(go);
         return go;
-    }
-
-    /// <summary>
-    /// Scales <paramref name="model"/> uniformly so its bounds fit <paramref name="footprint"/> (x, z) in the space of
-    /// <paramref name="space"/>, then moves it so bottom = 0 and the XZ centre = 0. The model must sit at local
-    /// position 0 / scale 1 under <paramref name="space"/> (as <see cref="Spawn"/> leaves it). Returns the scale used.
-    /// </summary>
-    public static float FitInto(Transform model, Transform space, Vector2 footprint, float extraScale = 1f)
-    {
-        if (!TryGetBounds(model, space, out Bounds b)) return 1f;
-        float sx = b.size.x > 1e-4f ? footprint.x / b.size.x : float.MaxValue;
-        float sz = b.size.z > 1e-4f ? footprint.y / b.size.z : float.MaxValue;
-        float fit = Mathf.Min(sx, sz);
-        if (fit == float.MaxValue || fit <= 0f) fit = 1f;
-        // Keep the authored metres when they already fit (and are not absurdly small, e.g. a cm/m import mix-up).
-        float s = fit >= 1f && fit <= KeepAuthoredSizeUpTo ? 1f : fit;
-        s *= extraScale <= 0f ? 1f : extraScale;
-        ApplyScaleAndCentre(model, b, s);
-        return s;
     }
 
     /// <summary>Scales <paramref name="model"/> so its bounds are <paramref name="height"/> tall, feet at 0, XZ centred.</summary>

@@ -98,10 +98,6 @@ public class GameConfig : ScriptableObject
     public RunScheduleConfig RunSchedule => Pick(runSchedule, ref runScheduleFb, CreateInstance<RunScheduleConfig>);
     public RunRulesConfig RunRules => Pick(runRules, ref runRulesFb, CreateInstance<RunRulesConfig>);
 
-    /// <summary>Cost curve of a building kind (Pen, Plant), or null for kinds with a flat price.</summary>
-    public BuildingCostCurve CostCurveFor(BuildingKind kind) =>
-        kind == BuildingKind.Pen ? PenCostCurve : kind == BuildingKind.Plant ? ButcheryCostCurve : null;
-
     private T Pick<T>(T assigned, ref T fallback, Func<T> make) where T : ScriptableObject
     {
         if (assigned != null) return assigned;

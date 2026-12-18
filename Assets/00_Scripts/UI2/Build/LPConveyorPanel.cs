@@ -93,7 +93,7 @@ public class LPConveyorPanel : LPBuildingPanel
         BeltRun r = Run;
         if (r == null) return;
 
-        r.Cargo(out int units, out int crates);
+        int units = r.UnitCount;
         ConveyorBelt jam = r.FirstJammed;
         if (jam != null)
         {
@@ -105,7 +105,7 @@ public class LPConveyorPanel : LPBuildingPanel
             status.text = "Waiting: " + DestinationName(r) + " line is full";
             status.color = statusRest;
         }
-        else if (units + crates > 0)
+        else if (units > 0)
         {
             status.text = "Moving " + units + " " + LPNames.LongPigs(units);
             status.color = statusRest;

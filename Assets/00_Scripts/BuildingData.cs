@@ -19,9 +19,6 @@ public class BuildingData : ScriptableObject
     [field: SerializeField, Tooltip("Optional: price rises with the number owned and the act (Pen, Butchery).")]
     public BuildingCostCurve CostCurve { get; private set; }
 
-    /// <summary>The price as listed in the catalog (the curve's base price, else the flat cost).</summary>
-    public int ListedCost => CostCurve != null ? CostCurve.baseCost : Cost;
-
     /// <summary>What placing one more of this building costs right now.</summary>
     public int CurrentCost =>
         Mathf.Max(0, CostCurve != null ? CostCurve.Evaluate(Building.CountOf(this), GameState.Act) : Cost);

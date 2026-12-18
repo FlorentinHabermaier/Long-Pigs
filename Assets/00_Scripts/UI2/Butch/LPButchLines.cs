@@ -52,14 +52,8 @@ public class LPButchLines : MonoBehaviour
     public const string TutorialFeedStore = "They'll get hungry. Build a Feed Store.";
     public const string TutorialBuyFeed = "Click the Feed Store and buy some Feed.";
     public const string TutorialHarvestry = "Now the fun part: build a Harvestry.";
-    public static string TutorialHarvest =>
-        $"Click the Pen. Long pigs at {GameConfig.Instance.PigBalance.marketKg:0} kg are ready: press HARVEST.";
     public const string TutorialAccept = "An order! Accept it with the green check.";
     public const string TutorialShip = "When all numbers turn green, press the check to ship it.";
-    public static string TutorialDone =>
-        "That's the job. From now on Corporate sends two orders at a time. Don't go broke, and make it to "
-        + LPMenu.Clock(GameConfig.Instance.RunSchedule.TotalRunSeconds) + ".";
-
     // ================================================================================================ state
 
     private bool saidOrder, saidShipped, saidMissed, saidDeath, saidGrowMax, saidOverCapacity, saidOutOfFeed, saidProduct;

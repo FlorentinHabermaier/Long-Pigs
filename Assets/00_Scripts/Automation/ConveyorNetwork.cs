@@ -137,7 +137,7 @@ public class ConveyorNetwork : MonoBehaviour
         return false;
     }
 
-    /// <summary>Items on all belts (units and crates).</summary>
+    /// <summary>Long pigs on all belts.</summary>
     public static int ItemCount
     {
         get { int n = 0; foreach (var b in belts) if (b != null) n += b.ItemCount; return n; }
@@ -153,18 +153,6 @@ public class ConveyorNetwork : MonoBehaviour
         if (stuckAfterSeconds < 0f) stuckAfterSeconds = ConveyorBelt.Config.flowingStuckAfterSeconds;
         int n = 0;
         foreach (var b in belts) if (b != null && b.BlockedSeconds < stuckAfterSeconds) n += b.ItemCount;
-        return n;
-    }
-
-    /// <summary>Units of a resource riding in crates right now.</summary>
-    public static int CountOnBelts(ResourceType type)
-    {
-        int n = 0;
-        foreach (var b in belts)
-        {
-            if (b == null) continue;
-            foreach (var it in b.Items) if (!it.IsUnit && it.Resource == type) n += it.Amount;
-        }
         return n;
     }
 
@@ -255,13 +243,6 @@ public class ConveyorNetwork : MonoBehaviour
             return b;
         }
         return null;
-    }
-
-    /// <summary>Puts an item onto a free output belt of the building. False when none can take it right now.</summary>
-    public static bool TryPushOutput(Building building, BeltItem item)
-    {
-        ConveyorBelt b = FindFreeOutput(building);
-        return b != null && b.TryInsert(item, b.Direction);
     }
 
     private static readonly Vector2Int[] Dirs = { Vector2Int.right, Vector2Int.up, Vector2Int.left, Vector2Int.down };

@@ -38,16 +38,6 @@ public class FeedCatalog : ScriptableObject
         return null;
     }
 
-    /// <summary>Feeds offered in the Feed Store, in list order.</summary>
-    public List<FeedDefinition> StoreOffers()
-    {
-        var list = new List<FeedDefinition>();
-        if (feeds != null)
-            foreach (FeedDefinition f in feeds)
-                if (f != null && f.soldInStore) list.Add(f);
-        return list;
-    }
-
     /// <summary>Feed Store price multiplier for a 1-based act.</summary>
     public float PriceMultiplier(int act) => DataUtil.PerAct(priceMultiplierByAct, act, 1f);
 

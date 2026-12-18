@@ -17,10 +17,6 @@ public class BuildingSelection : MonoBehaviour
 
     /// <summary>Raised whenever the selection changes (new building or null).</summary>
     public event Action<Building> SelectionChanged;
-    /// <summary>Raised after a building was demolished (building, money refunded). The building is destroyed right after.</summary>
-    public event Action<Building, int> BuildingDemolished;
-    /// <summary>Raised when a demolish was refused (building, reason shown to the player).</summary>
-    public event Action<Building, string> DemolishRefused;
 
     /// <summary>Last feedback line for the selection panel ("" when none or expired).</summary>
     public string Message => Time.unscaledTime < messageUntil ? message : string.Empty;
@@ -33,7 +29,6 @@ public class BuildingSelection : MonoBehaviour
     private string message = string.Empty;
     private float messageUntil = -1f;
     private int lastDemolishFrame = -1;
-
 
     private void Awake()
     {
@@ -176,7 +171,6 @@ public class BuildingSelection : MonoBehaviour
         if (blocker != null)
         {
             ShowMessage(blocker, true, building.GetComponentInChildren<Pen>() != null ? "EMPTY THE PEN FIRST" : "CAN'T DEMOLISH THAT NOW");
-            DemolishRefused?.Invoke(building, blocker);
             return false;
         }
 
@@ -187,7 +181,6 @@ public class BuildingSelection : MonoBehaviour
         grid.RemoveBuilding(building);
         if (refund > 0 && Services.Resources != null) Services.Resources.Add(ResourceType.Money, refund);
 
-        BuildingDemolished?.Invoke(building, refund);
         building.gameObject.SetActive(false);
         Destroy(building.gameObject);
 

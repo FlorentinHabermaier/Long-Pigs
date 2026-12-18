@@ -65,7 +65,6 @@ public class ActManager : MonoBehaviour
     private RunScheduleConfig Schedule => schedule != null ? schedule : (schedule = GameConfig.Instance.RunSchedule);
     private List<RunScheduleConfig.ActDefinition> acts => Schedule.acts;
 
-
     // ---------------------------------------------------------------- public read API
 
     public int CurrentAct => currentAct;
@@ -77,28 +76,7 @@ public class ActManager : MonoBehaviour
     public float ElapsedSeconds => elapsed;
     public float TotalRunSeconds => Schedule.TotalRunSeconds;
     public float RunTimeLeft => Mathf.Max(0f, TotalRunSeconds - elapsed);
-    public float RunProgress01 => TotalRunSeconds > 0f ? Mathf.Clamp01(elapsed / TotalRunSeconds) : 1f;
     public float ActTimeLeft => Mathf.Max(0f, ActEndTime(currentAct) - elapsed);
-    public float ActProgress01
-    {
-        get
-        {
-            if (currentAct < 1 || currentAct > ActCount) return currentAct > ActCount ? 1f : 0f;
-            float start = ActEndTime(currentAct - 1);
-            float len = acts[currentAct - 1].durationSeconds;
-            return Mathf.Clamp01((elapsed - start) / len);
-        }
-    }
-    /// <summary>Multiplier the next act will apply. Equals current in the last act.</summary>
-    public float NextTargetMultiplier =>
-        currentAct >= 1 && currentAct < ActCount ? acts[currentAct].targetMultiplier : GameState.TargetMultiplier;
-    /// <summary>True once the next act's target has been announced (until that act starts).</summary>
-    public bool NextTargetAnnounced => running && currentAct >= 1 && currentAct < ActCount && announcedForAct == currentAct;
-    /// <summary>Run clock as the pause menu shows it: "12:41" (elapsed, counts up to 20:00).</summary>
-    public string ClockText => FormatTime(Mathf.Floor(elapsed));
-    /// <summary>"20:00".</summary>
-    public string TotalText => FormatTime(TotalRunSeconds);
-
     // ---------------------------------------------------------------- lifecycle
 
     private void Awake()
@@ -192,12 +170,6 @@ public class ActManager : MonoBehaviour
     {
         if (!running || currentAct < 1 || TimeIsUp) return;
         Advance(ActEndTime(currentAct) - elapsed + 0.001f);
-    }
-
-    /// <summary>Debug: moves the clock forward (milestones, acts and time-up fire in order).</summary>
-    public void DebugAdvance(float seconds)
-    {
-        if (running) Advance(seconds);
     }
 
     private void Advance(float dt)

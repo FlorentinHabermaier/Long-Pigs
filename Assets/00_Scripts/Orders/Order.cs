@@ -21,7 +21,6 @@ public class OrderLine
     /// <summary>Units of farm stock allocated to this line (0..Amount). Accepted orders only; offers stay at 0.</summary>
     public int Ready;
 
-    public bool IsReady => Ready >= Amount;
     public int Missing => Mathf.Max(0, Amount - Ready);
 }
 
@@ -57,9 +56,6 @@ public class Order
     public OrderState State = OrderState.Offered;
 
     public bool IsOpen => State == OrderState.Offered || State == OrderState.Accepted;
-    public bool IsOffered => State == OrderState.Offered;
-    public bool IsAccepted => State == OrderState.Accepted;
-
     /// <summary>True when every line has its full amount allocated (the order can ship if it is accepted).</summary>
     public bool AllLinesReady
     {
@@ -69,12 +65,6 @@ public class Order
             foreach (var l in Lines) if (l.Ready < l.Amount) return false;
             return true;
         }
-    }
-
-    /// <summary>Total units over all lines.</summary>
-    public int TotalAmount
-    {
-        get { int n = 0; foreach (var l in Lines) n += l.Amount; return n; }
     }
 
     /// <summary>The line of this product, or null.</summary>
@@ -90,45 +80,6 @@ public class Order
         OrderLine l = LineFor(product);
         return l != null ? l.Amount : 0;
     }
-
-    /// <summary>True while the order is accepted and a line of <paramref name="product"/> still lacks stock (automation).</summary>
-    public bool Wants(ResourceType product)
-    {
-        if (State != OrderState.Accepted) return false;
-        OrderLine l = LineFor(product);
-        return l != null && l.Ready < l.Amount;
-    }
-
-    /// <summary>"2 SAUSAGE, 1 STEAK" - what is still missing (for the "MISSING: ..." banner). Empty when ready.</summary>
-    public string MissingSummary()
-    {
-        var sb = new StringBuilder();
-        foreach (var l in Lines)
-        {
-            if (l.Missing <= 0) continue;
-            if (sb.Length > 0) sb.Append(", ");
-            sb.Append(l.Missing).Append(' ').Append(LPNames.ProductName(l.Product).ToUpperInvariant());
-        }
-        return sb.ToString();
-    }
-
-    /// <summary>0..1, 1 = full time left on the order's clock. A mandatory order has no timer and reports 1.</summary>
-    public float TimeFraction
-    {
-        get
-        {
-            if (Mandatory) return 1f;
-            if (IsOpen) return Deadline > 0f ? Mathf.Clamp01(TimeLeft / Deadline) : 0f;
-            return 0f;
-        }
-    }
-
-    /// <summary>0..1 of the accept window left (the bar under an offer). 0 when there is no window.</summary>
-    public float OfferFraction =>
-        State == OrderState.Offered && OfferWindow > 0f ? Mathf.Clamp01(OfferTimeLeft / OfferWindow) : 0f;
-
-    /// <summary>"m:ss" time left, or "no deadline" for a mandatory order.</summary>
-    public string DueText => Mandatory ? "no deadline" : FormatTime(TimeLeft);
 
     /// <summary>Player-facing product name (new design names: Fresh Cut, Mince, Sausage, Steak).</summary>
     public static string ProductName(ResourceType type) => LPNames.ProductName(type);

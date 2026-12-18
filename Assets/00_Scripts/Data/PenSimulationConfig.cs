@@ -22,12 +22,6 @@ public class PenSimulationConfig : ScriptableObject
     [Tooltip("Seconds of game time one GrowMax dose lasts.")]
     [Min(1f)] public float growMaxDoseSeconds = 60f;
 
-    [Header("Malnutrition (Filler feed, legacy)")]
-    [Tooltip("Minutes of Filler after which a pig counts as malnourished (Underweight look).")]
-    [Min(0f)] public float malnourishedAfterMinutes = 2f;
-    [Tooltip("How fast the malnutrition counter goes down per minute on other feed.")]
-    [Min(0f)] public float malnutritionRecoveryPerMinute = 1f;
-
     [Header("Starvation (per minute, while starving)")]
     public float starvingWeightLossPerMinute = 10f;
     public float starvingHealthPerMinute = -0.25f;

@@ -155,8 +155,6 @@ public class PenCrises : MonoBehaviour
     [Header("Debug (isolation testing, off by default)")]
     [Tooltip("Only takes effect in the Editor or in development builds. Keys need Ctrl+Alt.")]
     [SerializeField] private bool enableDebug = false;
-    [Tooltip("If no IPen exists on this GameObject, create an in-memory stub pen with named pigs.")]
-    [SerializeField] private bool createStubPenIfMissing = true;
     [SerializeField] private Key debugFightKey = Key.B;
     [SerializeField] private Key debugDiseaseKey = Key.I;
     [SerializeField] private Key debugPlagueKey = Key.X;
@@ -194,27 +192,14 @@ public class PenCrises : MonoBehaviour
     /// <summary>Kind of the open crisis (meaningful only while <see cref="OpenCrisis"/> is not null).</summary>
     public static Kind OpenCrisisKind => openCrisis != null ? openCrisis.Kind : Kind.Fight;
 
-    /// <summary>Option index Quality Assurance applies on timeout, or -1 when no crisis is open.</summary>
-    public static int OpenCrisisDefaultOption => openCrisis != null ? openCrisis.DefaultOption : -1;
-
     /// <summary>Player-facing pen label, stable for the pen's lifetime ("Pen 2").</summary>
     public string PenLabel => "Pen " + Mathf.Max(1, penNumber);
 
     /// <summary>The building this pen belongs to (may be null in isolation tests).</summary>
     public Building Building => GetComponentInParent<Building>();
 
-    /// <summary>Raised when a covered-up unit dies later as a consequence of the cover-up.</summary>
-    public event Action<LongPigData> CoverUpShrinkage;
-
     /// <summary>True while this pen is about to blow or has an open crisis. Drive dust clouds / '!' sprites from it.</summary>
     public bool IsWarning { get; private set; }
-
-    /// <summary>Raised when IsWarning changes.</summary>
-    public event Action<bool> WarningChanged;
-
-    /// <summary>Raised when a crisis on this pen starts / is resolved (with the chosen option index).</summary>
-    public event Action<CrisisInfo> CrisisOpened;
-    public event Action<CrisisInfo, int> CrisisResolved;
 
     /// <summary>Contamination left by cover-ups (0 = clean). Not for display as a number.</summary>
     public int Contamination => contamination;
@@ -297,7 +282,6 @@ public class PenCrises : MonoBehaviour
     private float correctionUntil = -1f, additiveUntil = -1f;
     private int contamination;
     private int additiveUses;
-    private float penSearchUntil;
     private int penNumber;
     private bool pressureWarning;
     private float warningPulseUntil = -1f;
@@ -327,7 +311,6 @@ public class PenCrises : MonoBehaviour
         EnsureRunState();
         RegisterUiProviders();
         RollThresholds();
-        penSearchUntil = Time.time + 1f;
         if (warningIndicator == null && autoWarningCue) CreateDefaultCue();
         if (warningIndicator != null) warningIndicator.SetActive(false);
     }
@@ -379,7 +362,6 @@ public class PenCrises : MonoBehaviour
         float dt = tickTimer;
         tickTimer = 0f;
 
-        if (pen is StubPen stub) stub.Simulate(dt);
         Tick(dt);
     }
 
@@ -392,11 +374,6 @@ public class PenCrises : MonoBehaviour
         if (pen != null) return;
         pen = GetComponent<IPen>();
         if (pen == null) pen = GetComponentInParent<IPen>();
-        if (pen == null && DebugOn && createStubPenIfMissing && Time.time >= penSearchUntil)
-        {
-            pen = new StubPen(10, 12);
-            Debug.Log($"[PenCrises] No IPen on '{name}'. Using a debug stub pen with 10 units.", this);
-        }
     }
 
     private void Tick(float dt)
@@ -603,7 +580,6 @@ public class PenCrises : MonoBehaviour
 
         RefreshWarning();
         PlayClip(crisisClip);
-        CrisisOpened?.Invoke(data.Info);
         GameEvents.CrisisStarted?.Invoke(data.Info);
 
         if (DebugOn)
@@ -896,7 +872,6 @@ public class PenCrises : MonoBehaviour
         // Breathing room is measured from the resolution, not only from the start.
         lastResolvedTime = Time.timeSinceLevelLoad;
         owner.RefreshWarning();
-        owner.CrisisResolved?.Invoke(data.Info, index);
         if (owner.DebugOn)
             Debug.Log($"[PenCrises] '{owner.name}' resolved: {data.Info.Options[index]}", owner);
     }
@@ -938,7 +913,6 @@ public class PenCrises : MonoBehaviour
                 warningPulseUntil = Time.time + shrinkagePulseSeconds;
                 RefreshWarning();
                 PlayWarningClip(force: true);
-                CoverUpShrinkage?.Invoke(pig);
                 if (DebugOn) Debug.Log($"[PenCrises] {PenLabel}: covered-up unit #{pig.Id:0000} quietly shrank.", this);
             }
         }
@@ -1144,7 +1118,6 @@ public class PenCrises : MonoBehaviour
         IsWarning = on;
         if (warningIndicator != null) warningIndicator.SetActive(on);
         if (on && (openCrisis == null || openCrisis.Owner != this)) PlayWarningClip(force: false);
-        WarningChanged?.Invoke(on);
     }
 
     private void PlayWarningClip(bool force)
@@ -1285,42 +1258,4 @@ public class PenCrises : MonoBehaviour
         GUILayout.EndArea();
     }
 
-    /// <summary>In-memory pen used only when no real IPen exists (debug). Pigs slowly get stressed and thinner.</summary>
-    private class StubPen : IPen
-    {
-        private static readonly string[] StubNames = { "Bramble", "Dot", "Clover", "Pip", "Hazel", "Biscuit", "Juniper", "Moss", "Tilly", "Fern", "Rowan", "Wren" };
-        private readonly List<LongPigData> pigs = new List<LongPigData>();
-        public IReadOnlyList<LongPigData> Pigs => pigs;
-        public int Capacity { get; }
-        public FeedType Feed { get; set; } = FeedType.Cheap;
-
-        public StubPen(int count, int capacity)
-        {
-            Capacity = capacity;
-            for (int i = 0; i < count; i++)
-                pigs.Add(new LongPigData
-                {
-                    Id = 900 + i, Name = StubNames[i % StubNames.Length], Weight = Random.Range(45f, 60f),
-                    Health = Random.Range(0.6f, 0.9f), Stress = Random.Range(0.3f, 0.6f), Alive = true
-                });
-        }
-
-        public bool TryAddPig(LongPigData pig)
-        {
-            if (pig == null || pigs.Contains(pig) || pigs.Count >= Mathf.CeilToInt(Capacity * GameConfig.Instance.PigEconomy.maxDensity)) return false;
-            pigs.Add(pig);
-            return true;
-        }
-
-        public void RemovePig(LongPigData pig) => pigs.Remove(pig);
-
-        public void Simulate(float dt)
-        {
-            foreach (LongPigData p in pigs)
-            {
-                p.Stress = Mathf.Clamp01(p.Stress + 0.004f * dt);
-                p.Health = Mathf.Clamp01(p.Health - 0.002f * dt);
-            }
-        }
-    }
 }

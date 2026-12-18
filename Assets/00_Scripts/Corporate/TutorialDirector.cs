@@ -28,8 +28,6 @@ public class TutorialDirector : MonoBehaviour
 {
     public static TutorialDirector Instance { get; private set; }
 
-    /// <summary>Fired with the 0-based index of each finished (or skipped) step.</summary>
-    public event Action<int> StepCompleted;
     /// <summary>Fired once when the tutorial is done or skipped (not when the run ends during it).</summary>
     public event Action Finished;
 
@@ -95,24 +93,10 @@ public class TutorialDirector : MonoBehaviour
     private OrderManager orders;
     private BuildingSystem buildingSystem;
 
-    /// <summary>0-based index of the current step (== StepCount when done, -1 before the start).</summary>
-    public int CurrentStep => step;
-    public int TotalSteps => StepCount;
     /// <summary>True while the walkthrough runs (BrokeRule is off, the pause menu offers "Skip tutorial").</summary>
     public bool IsRunning => begun && !finished;
-    /// <summary>True while the tutorial can be skipped (= <see cref="IsRunning"/>).</summary>
-    public bool CanSkip => IsRunning;
     /// <summary>True once the tutorial was finished or skipped in this run.</summary>
     public bool IsFinished => finished;
-    /// <summary>Plain text of the current step line ("" when none).</summary>
-    public string CurrentHint => running && step >= 0 && step < StepCount ? LineFor((StepId)step) : "";
-
-    /// <summary>True when the player has finished (or skipped) the tutorial before.</summary>
-    public static bool Seen
-    {
-        get { try { return PlayerPrefs.GetInt(PrefsSeenKey, 0) != 0; } catch { return false; } }
-    }
-
     // ------------------------------------------------------------------ self-bootstrap (idle until Begin)
 
     private static bool hooked;
@@ -234,12 +218,6 @@ public class TutorialDirector : MonoBehaviour
         if (!finished && begun) Finish(true);
         else if (!finished) { finished = true; SafeSetSeen(); }
         else SafeSetSeen();
-    }
-
-    /// <summary>Forgets that the tutorial was seen (main menu toggle defaults to ON again).</summary>
-    public static void ResetSeen()
-    {
-        try { PlayerPrefs.DeleteKey(PrefsSeenKey); PlayerPrefs.Save(); } catch { }
     }
 
     // ------------------------------------------------------------------ events
@@ -392,8 +370,6 @@ public class TutorialDirector : MonoBehaviour
     {
         int done = step;
         if (logSteps) Debug.Log($"[Tutorial] step {done} ({(StepId)done}) done", this);
-        try { StepCompleted?.Invoke(done); }
-        catch (Exception ex) { Debug.LogException(ex, this); }
         EnterStep(done + 1);
     }
 

@@ -6,8 +6,7 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// Central store for every <see cref="ResourceType"/> (money, the three feeds, raw meat and the three products).
 /// Implements the shared <see cref="IResources"/> contract and registers itself in <see cref="Services.Resources"/>.
-/// Other systems should talk to <c>Services.Resources</c>; the Money/Goods members below only exist so older
-/// callers keep compiling.
+/// Other systems access it through <c>Services.Resources</c>.
 /// </summary>
 [DefaultExecutionOrder(-1000)] // register before any other Awake/Start reads Services.Resources
 public class ResourceManager : MonoBehaviour, IResources
@@ -50,15 +49,6 @@ public class ResourceManager : MonoBehaviour, IResources
     /// use <see cref="TrySpendSilent"/>; player actions (build, buy, deliver) should use the normal TrySpend.
     /// </summary>
     public event Action<ResourceType, int> SpendFailed;
-
-    /// <summary>Legacy alias of <see cref="Changed"/>.</summary>
-    public event Action ResourceChanged
-    {
-        add => Changed += value;
-        remove => Changed -= value;
-    }
-
-    public static IReadOnlyList<ResourceType> Types => AllTypes;
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -182,32 +172,8 @@ public class ResourceManager : MonoBehaviour, IResources
 
     public static ResourceType FeedResource(FeedType feed) => GameConfig.Instance.Feeds.Get(feed).resource;
 
-    public static bool IsFeed(ResourceType t) =>
-        t == ResourceType.FeedCheap || t == ResourceType.FeedStandard || t == ResourceType.FeedGrowMax;
-
     public static bool IsProduct(ResourceType t) =>
         t == ResourceType.Mince || t == ResourceType.Fillet || t == ResourceType.Sausage;
-
-    // ---------------------------------------------------------------- legacy accessors
-
-    public int Money => Get(ResourceType.Money);
-
-    /// <summary>Legacy: "goods" now means raw meat.</summary>
-    public int Goods => Get(ResourceType.Meat);
-
-    public bool CanAfford(int cost) => cost >= 0 && Money >= cost;
-
-    public bool TrySpendMoney(int amount) => amount > 0 && TrySpend(ResourceType.Money, amount);
-
-    public void AddMoney(int amount)
-    {
-        if (amount > 0) Add(ResourceType.Money, amount);
-    }
-
-    public void AddGoods(int amount)
-    {
-        if (amount > 0) Add(ResourceType.Meat, amount);
-    }
 
     // ---------------------------------------------------------------- internals
 
