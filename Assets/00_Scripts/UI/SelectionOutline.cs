@@ -80,7 +80,6 @@ public static class SelectionOutline
         if (mr == null || !mr.enabled || !mf.gameObject.activeInHierarchy) return false;
         if (mf.GetComponentInParent<LongPigView>() != null) return false;      // units move: no outline on them
         if (mf.GetComponentInParent<BeltPortMarkers>() != null) return false;  // port arrows
-        if (mf.GetComponentInParent<BuildingBadges>() != null) return false;
         if (mf.GetComponentInParent<Canvas>() != null) return false;
         return true;
     }
@@ -102,7 +101,10 @@ public static class SelectionOutline
         t.localPosition = new Vector3(c.x - f.x * c.x, c.y - f.y * c.y, c.z - f.z * c.z); // grow around the mesh centre
         go.AddComponent<MeshFilter>().sharedMesh = src.sharedMesh;
         var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = Material;
+        // One hull material per sub-mesh: the Blender models carry several material slots in one mesh.
+        var hullMats = new Material[Mathf.Max(1, src.sharedMesh.subMeshCount)];
+        for (int i = 0; i < hullMats.Length; i++) hullMats[i] = Material;
+        mr.sharedMaterials = hullMats;
         mr.shadowCastingMode = ShadowCastingMode.Off;
         mr.receiveShadows = false;
         hulls.Add(go);

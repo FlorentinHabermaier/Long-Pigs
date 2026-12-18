@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: feab2fc5f2e604908bdf37680558aef7, type: 3}
+  m_Name: HarvestryConfig
+  m_EditorClassIdentifier: Assembly-CSharp::HarvestryConfig
+  baseSecondsPerPig: 3
+  secondsPerKg: 0.04
+  speedBonusPerLevel: 0.25
+  yieldBaseKg: 50
+  meatPerKg: 0.12
+  yieldAtZeroHealth: 0.6
+  trimVisibleBelowFactor: 0.9
+  minMeatPerPig: 1
+  beltQueueLimit: 3

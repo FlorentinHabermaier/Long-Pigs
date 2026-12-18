@@ -389,11 +389,12 @@ public class PenVisuals : MonoBehaviour
             LongPigData p = RandomAlive(pigs);
             if (p != null)
             {
+                PigBalanceConfig bal = GameConfig.Instance.PigBalance;
                 switch (LongPigView.Evaluate(p, settings))
                 {
-                    case PigCondition.Normal: p.Weight = settings.starvedBelowKg - 10f; break;              // -> starved
-                    case PigCondition.Starved: p.Weight = settings.obeseAboveKg + 20f; break;              // -> obese
-                    case PigCondition.Obese: p.Weight = 75f; p.Health = settings.sickBelowHealth - 0.1f; p.Stress = 0.2f; break; // -> sick
+                    case PigCondition.Normal: p.Weight = bal.underweightKg - 10f; break;              // -> starved
+                    case PigCondition.Starved: p.Weight = bal.obeseKg + 20f; break;                   // -> obese
+                    case PigCondition.Obese: p.Weight = 75f; p.Health = bal.sickHealthThreshold - 0.1f; p.Stress = 0.2f; break; // -> sick
                     case PigCondition.Sick: p.Health = settings.injuredBelowHealth - 0.1f; p.Stress = Mathf.Max(settings.injuredAboveStress, settings.fightAboveStress) + 0.05f; break; // -> injured + fighting
                     default: p.Weight = 75f; p.Health = 1f; p.Stress = 0.15f; break;                       // -> normal
                 }

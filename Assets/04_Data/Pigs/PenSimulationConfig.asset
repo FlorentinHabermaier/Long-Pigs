@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 78854c52122bc48a88ebf7c519a5f226, type: 3}
+  m_Name: PenSimulationConfig
+  m_EditorClassIdentifier: Assembly-CSharp::PenSimulationConfig
+  tickInterval: 0.5
+  fedDuration: 60
+  hungryAtShareLeft: 0.5
+  rationsPerPig: 1
+  freeFeedWithoutResources: 1
+  growMaxDoseSeconds: 60
+  malnourishedAfterMinutes: 2
+  malnutritionRecoveryPerMinute: 1
+  starvingWeightLossPerMinute: 10
+  starvingHealthPerMinute: -0.25
+  starvingStressPerMinute: 0.3
+  comfortableOccupancy: 0.9
+  crowdingStressPerMinute: 0.12
+  maxCrowdingFactor: 1
+  crushOccupancy: 1.3
+  crushFullOccupancy: 1.5
+  crushHealthPerMinute: 0.04
+  spaceReliefPerMinute: 0.05
+  confinementStressFloorPerMinute: 0.18
+  confinementStressFloorMax: 0.78
+  fightStressThreshold: 0.7
+  fightHealthPerMinute: 0.12
+  fightVictimShare: 0.5
+  victimStressPerMinute: 0.3
+  injuredDisplaySeconds: 4
+  obesityHealthPer10KgPerMinute: 0.05
+  underweightHealthPerMinute: 0.08

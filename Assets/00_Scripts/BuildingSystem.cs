@@ -13,9 +13,10 @@ public partial class BuildingSystem : MonoBehaviour
 {
     public const float CellSize = 1f;
 
-    [Tooltip("Legacy hotkey slots. Used as the catalog only until SetCatalog is called (GameBootstrap does that).")]
-    [SerializeField] private BuildingData buildingData1;
-    [SerializeField] private BuildingData buildingData2;
+    [Tooltip("Everything the player can build, in hotkey order (04_Data/Buildings/BuildingCatalog).")]
+    [SerializeField] private BuildingCatalog catalog;
+    [Tooltip("Name plaque put on every placed building (03_Prefabs/World/NameLabel).")]
+    [SerializeField] private NameLabel nameLabelPrefab;
     [SerializeField] private BuildingPreview previewPrefab;
     [SerializeField] private Building buildingPrefab;
     [SerializeField] private BuildingGrid grid;
@@ -54,8 +55,6 @@ public partial class BuildingSystem : MonoBehaviour
     public event Action<Building, int> BuildingPlaced;
     /// <summary>Raised when the player tries to place a building they cannot afford (data, missing money).</summary>
     public event Action<BuildingData, int> PlacementDenied;
-    /// <summary>Raised after SetCatalog replaced the list of buildable entries.</summary>
-    public event Action CatalogChanged;
     /// <summary>Raised when a placement preview starts (data) or ends (null).</summary>
     public event Action<BuildingData> PlacementChanged;
 
@@ -68,32 +67,10 @@ public partial class BuildingSystem : MonoBehaviour
         Key.Digit6, Key.Digit7, Key.Digit8, Key.Digit9,
     };
 
-    private readonly List<BuildingData> catalog = new();
-    private bool catalogFromCode;
+    private static readonly BuildingData[] NoBuildings = new BuildingData[0];
 
     /// <summary>Everything the player can build, in hotkey order (index 0 = key 1).</summary>
-    public IReadOnlyList<BuildingData> Catalog
-    {
-        get
-        {
-            if (!catalogFromCode) RebuildLegacyCatalog();
-            return catalog;
-        }
-    }
-
-    /// <summary>Replaces the build catalog (null entries are dropped). Hotkeys 1..N follow the list order.</summary>
-    public void SetCatalog(IReadOnlyList<BuildingData> list)
-    {
-        catalog.Clear();
-        if (list != null)
-        {
-            for (int i = 0; i < list.Count; i++)
-                if (list[i] != null && !catalog.Contains(list[i])) catalog.Add(list[i]);
-        }
-        catalogFromCode = true;
-        if (preview != null && !catalog.Contains(preview.Data)) CancelPreview();
-        CatalogChanged?.Invoke();
-    }
+    public IReadOnlyList<BuildingData> Catalog => catalog != null ? catalog.Buildings : NoBuildings;
 
     /// <summary>Building data currently being previewed for placement (null when not placing).</summary>
     public BuildingData ActivePlacement => preview != null ? preview.Data : null;
@@ -193,6 +170,7 @@ public partial class BuildingSystem : MonoBehaviour
             return null;
         }
         PlayClip(placedClip);
+        NameLabel.Attach(nameLabelPrefab, building);
         BuildingPlaced?.Invoke(building, cost);
         return building;
     }
@@ -200,7 +178,7 @@ public partial class BuildingSystem : MonoBehaviour
     // Only a modal blocks building. A player pause (Space) does not: planning while paused is the point of pausing.
     private static bool InputBlocked => InputGate.ModalOpen || InputGate.MenuOpen;
 
-    /// <summary>Screen-space label that follows the cursor with the placement cost (set by GameBootstrap).</summary>
+    /// <summary>Screen-space label that follows the cursor with the placement cost (LPCursorLabel in the scene).</summary>
     public TMP_Text CostLabel
     {
         get => costLabel;
@@ -218,13 +196,6 @@ public partial class BuildingSystem : MonoBehaviour
         for (int i = 0; i < list.Count; i++)
             if (list[i] == data) return i;
         return -1;
-    }
-
-    private void RebuildLegacyCatalog()
-    {
-        catalog.Clear();
-        if (buildingData1 != null) catalog.Add(buildingData1);
-        if (buildingData2 != null && buildingData2 != buildingData1) catalog.Add(buildingData2);
     }
 
     private BuildingPreview preview;
@@ -302,10 +273,10 @@ public partial class BuildingSystem : MonoBehaviour
             if (beltDragging)
             {
                 CancelBeltDrag();
-                UIBack.ConsumeThisFrame();
+                LPUIRoot.ConsumeBackThisFrame();
                 return;
             }
-            if (preview != null || beltModeActive) UIBack.ConsumeThisFrame(); // the UI stack must not also pop a layer
+            if (preview != null || beltModeActive) LPUIRoot.ConsumeBackThisFrame(); // the UI stack must not also pop a layer
             CancelPreview();
             UpdateCostLabel(false, false, default);
             return;
@@ -419,6 +390,7 @@ public partial class BuildingSystem : MonoBehaviour
         }
 
         PlayClip(placedClip);
+        NameLabel.Attach(nameLabelPrefab, building);
         BuildingPlaced?.Invoke(building, cost);
         PlacementUndo.Ensure(gameObject);
         PlacementUndo.Record(building, InspectorNames.Of(building));

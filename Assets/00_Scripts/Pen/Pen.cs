@@ -86,29 +86,12 @@ public class Pen : MonoBehaviour, IPen
     }
 
     // ---------- Tunables ----------
+    // Balance values live in GameConfig: PigEconomy (pigsPerCell, maxDensity, fallbackCells), PigBalance (spawn weight,
+    // auto-ship weight range, market weight) and Automation (penAutoShipInterval).
+    // UI 1.0: every pen eats Feed (FeedType.Standard); GrowMax is a per-pig dose (PenSimulation.DoseGrowMax).
 
-    [Header("Capacity")]
-    [Tooltip("How many long pigs fit comfortably on one footprint cell (BuildingShapeUnit).")]
-    [SerializeField, Min(1)] private int pigsPerCell = 1;
-
-    [Tooltip("Hard stocking limit as a multiple of Capacity. 1 = no overcrowding possible, " +
-             "1.5 = 'density optimization' up to 150%.")]
-    [SerializeField, Range(1f, 3f)] private float maxDensity = 1.5f;
-
-    [Tooltip("Used only if the model has no BuildingShapeUnit children (e.g. a test cube).")]
-    [SerializeField, Min(1)] private int fallbackCells = 1;
-
-    [Header("Defaults")]
-    [SerializeField] private FeedType startFeed = FeedType.Standard; // SIMP2: GrowMax as default tested and rejected: it eats the cash-starved first minutes (sim_v5 slow first-timer 7 % -> 0 % promoted); the 60 free Harvest Blend rations carry Act 1, the tutorial's feed step points to GrowMax
-
-    [Tooltip("Weight range (kg) of a newly delivered long pig created by SpawnPig().")]
-    [SerializeField] private Vector2 spawnWeightRange = new Vector2(40f, 50f);
-
-    [Header("Automation")]
-    [Tooltip("Auto-ship at market weight: ready units walk onto an adjacent output belt by themselves.")]
-    [SerializeField] private bool autoShip = false;
-    [Tooltip("Seconds between two units stepping onto the belt.")]
-    [SerializeField, Min(0.1f)] private float autoShipInterval = 0.8f;
+    private static PigEconomyConfig Economy => GameConfig.Instance.PigEconomy;
+    private static PigBalanceConfig Balance => GameConfig.Instance.PigBalance;
 
     [Header("Debug (editor / development builds only, hold Ctrl)")]
     [SerializeField] private bool enableDebugKeys = false;
@@ -118,8 +101,9 @@ public class Pen : MonoBehaviour, IPen
 
     private readonly List<LongPigData> pigs = new List<LongPigData>();
     private int cellCount = -1;
-    private FeedType feed;
+    private FeedType feed = FeedType.Standard;
     private bool isPreview;
+    private bool wasOverCapacity;   // for LPGameEvents.PenOverCapacity (raised on the <= Capacity -> > Capacity edge)
 
     /// <summary>
     /// True when this pen sits on the placement ghost (BuildingPreview instantiates the same model prefab).
@@ -142,15 +126,19 @@ public class Pen : MonoBehaviour, IPen
     public IReadOnlyList<LongPigData> Pigs => pigs;
 
     /// <summary>Recommended stocking: footprint cells * pigsPerCell.</summary>
-    public int Capacity => CellCount * pigsPerCell;
+    public int Capacity => CellCount * Mathf.Max(1, Economy.pigsPerCell);
 
+    /// <summary>
+    /// Always <see cref="FeedType.Standard"/> ("Feed"). UI 1.0: the setter ignores every other value (GrowMax is a dose,
+    /// see <see cref="PenSimulation.DoseGrowMax"/>; Filler is removed).
+    /// </summary>
     public FeedType Feed
     {
-        get => feed;
+        get => FeedType.Standard;
         set
         {
-            if (feed == value) return;
-            feed = value;
+            if (value != FeedType.Standard || feed == FeedType.Standard) return;
+            feed = FeedType.Standard;
             FeedChanged?.Invoke(feed);
             Changed?.Invoke();
         }
@@ -173,6 +161,7 @@ public class Pen : MonoBehaviour, IPen
         pigs.Add(pig);
         PigAdded?.Invoke(pig);
         Changed?.Invoke();
+        CheckOverCapacity();
         return true;
     }
 
@@ -181,11 +170,22 @@ public class Pen : MonoBehaviour, IPen
         if (pig == null || !pigs.Remove(pig)) return;
         PigRemoved?.Invoke(pig);
         Changed?.Invoke();
+        CheckOverCapacity();
+    }
+
+    /// <summary>Raises <see cref="LPGameEvents.PenOverCapacity"/> when AliveCount goes from &lt;= Capacity to &gt; Capacity.</summary>
+    private void CheckOverCapacity()
+    {
+        if (isPreview) return;
+        bool over = AliveCount > Capacity;
+        if (over == wasOverCapacity) return;
+        wasOverCapacity = over;
+        if (over) LPGameEvents.RaisePenOverCapacity(this);
     }
 
     // ---------- Automation (auto-ship onto an output belt) ----------
 
-    /// <summary>Raised when Auto-ship is switched on or off.</summary>
+    /// <summary>Raised when Auto-ship turns on or off (UI 1.0: when an output belt appears / disappears).</summary>
     public event Action<bool> AutoShipChanged;
     /// <summary>A unit stepped onto the output belt.</summary>
     public event Action<LongPigData> UnitAutoShipped;
@@ -194,21 +194,35 @@ public class Pen : MonoBehaviour, IPen
     public const string NoBeltReason = "Needs an output belt: lay a conveyor from the pen's fence, pointing away from the pen.";
 
     /// <summary>
-    /// "Auto-ship at market weight". Switching it on without an output belt is refused (stays off).
-    /// If the belt is demolished later the flag stays on but the pen idles until a belt is laid again.
+    /// "Auto-ship at market weight". UI 1.0 (plan 2.2): on whenever an output belt exists, no toggle anywhere.
+    /// The setter is a no-op (kept so old callers compile).
     /// </summary>
     public bool AutoShip
     {
-        get => autoShip;
-        set
+        get => HasOutputBelt;
+        set { }
+    }
+
+    private bool beltKnown;              // last polled HasOutputBelt
+    private bool autoShipAnnounced;      // AutomationEvents.RaiseAutoShipEnabled raised once per pen (first belt)
+    private float beltPollTimer;
+
+    /// <summary>Polls the output belt (4 Hz) and raises AutoShipChanged / AutoShipEnabled on changes.</summary>
+    private void PollOutputBelt(float dt)
+    {
+        beltPollTimer -= dt;
+        if (beltPollTimer > 0f) return;
+        beltPollTimer = 0.25f;
+        bool has = HasOutputBelt;
+        if (has == beltKnown) return;
+        beltKnown = has;
+        autoShipTimer = 0.2f;
+        AutoShipChanged?.Invoke(has);
+        Changed?.Invoke();
+        if (has && !autoShipAnnounced)
         {
-            if (isPreview || autoShip == value) return;
-            if (value && !HasOutputBelt) return;
-            autoShip = value;
-            autoShipTimer = 0.2f;
-            AutoShipChanged?.Invoke(autoShip);
-            Changed?.Invoke();
-            if (autoShip) AutomationEvents.RaiseAutoShipEnabled(this);
+            autoShipAnnounced = true;
+            AutomationEvents.RaiseAutoShipEnabled(this);
         }
     }
 
@@ -232,22 +246,24 @@ public class Pen : MonoBehaviour, IPen
         }
     }
 
-    public const float AutoShipWeightMin = 60f, AutoShipWeightMax = 130f;
+    public static float AutoShipWeightMin => Balance.autoShipWeightMinKg;
+    public static float AutoShipWeightMax => Balance.autoShipWeightMaxKg;
     private float autoShipWeightOverride = -1f;
 
     /// <summary>
-    /// Weight from which Auto-ship sends a unit. Defaults to the simulation's market weight; the inspector stepper sets
-    /// a per-pen value (clamped 60-130 kg). Raises AutoShipChanged so views refresh.
+    /// Weight from which Auto-ship sends a unit, and this pen's market weight (ready ring, panel, classes). Defaults to
+    /// PigBalance.marketKg; the inspector stepper sets a per-pen value (clamped to the PigBalance auto-ship range).
+    /// Raises AutoShipChanged so views refresh.
     /// </summary>
     public float AutoShipWeightKg
     {
-        get => autoShipWeightOverride > 0f ? autoShipWeightOverride : (sim != null ? sim.MarketWeightKg : 90f);
+        get => autoShipWeightOverride > 0f ? autoShipWeightOverride : Balance.marketKg;
         set
         {
             float v = Mathf.Clamp(value, AutoShipWeightMin, AutoShipWeightMax);
             if (Mathf.Approximately(v, AutoShipWeightKg)) return;
             autoShipWeightOverride = v;
-            AutoShipChanged?.Invoke(autoShip);
+            AutoShipChanged?.Invoke(beltKnown);
         }
     }
 
@@ -274,15 +290,15 @@ public class Pen : MonoBehaviour, IPen
     }
 
     private Building owner;
-    private PenSimulation sim;
     private float autoShipTimer;
 
     private void TickAutoShip(float dt)
     {
-        if (!autoShip || isPreview || pigs.Count == 0) return;
+        PollOutputBelt(dt);
+        if (!beltKnown || isPreview || pigs.Count == 0) return;
         autoShipTimer -= dt;
         if (autoShipTimer > 0f) return;
-        autoShipTimer = autoShipInterval;
+        autoShipTimer = Mathf.Max(0.1f, GameConfig.Instance.Automation.penAutoShipInterval);
 
         // Heaviest ready unit first.
         float kg = AutoShipWeightKg;
@@ -318,7 +334,7 @@ public class Pen : MonoBehaviour, IPen
     }
 
     /// <summary>Absolute stocking limit: ceil(Capacity * maxDensity).</summary>
-    public int HardLimit => Mathf.Max(Capacity, Mathf.CeilToInt(Capacity * maxDensity));
+    public int HardLimit => Mathf.Max(Capacity, Mathf.CeilToInt(Capacity * MaxDensity));
 
     /// <summary>
     /// AliveCount / Capacity. 1 = full, above 1 = overcrowded ("density optimized").
@@ -354,7 +370,7 @@ public class Pen : MonoBehaviour, IPen
         }
     }
 
-    public float MaxDensity => maxDensity;
+    public float MaxDensity => Mathf.Max(1f, Economy.maxDensity);
 
     /// <summary>Creates a new pig with a unique id/name and puts it in this pen. Returns null if full.</summary>
     public LongPigData SpawnPig()
@@ -366,7 +382,8 @@ public class Pen : MonoBehaviour, IPen
             return null;
         }
 
-        LongPigData pig = CreatePig(UnityEngine.Random.Range(spawnWeightRange.x, spawnWeightRange.y));
+        Vector2 range = SpawnWeightRange;
+        LongPigData pig = CreatePig(UnityEngine.Random.Range(range.x, range.y));
         return TryAddPig(pig) ? pig : null;
     }
 
@@ -387,7 +404,7 @@ public class Pen : MonoBehaviour, IPen
     }
 
     /// <summary>Weight range (kg) of newly delivered units (shared with the pen panel's purchases).</summary>
-    public Vector2 SpawnWeightRange => spawnWeightRange;
+    public Vector2 SpawnWeightRange => Balance.spawnWeightRangeKg;
 
     /// <summary>Removes all dead pigs from the pen and returns them (for disposal / cover-up systems).</summary>
     public List<LongPigData> RemoveDead()
@@ -403,7 +420,7 @@ public class Pen : MonoBehaviour, IPen
     public void RecountCells()
     {
         int units = GetComponentsInChildren<BuildingShapeUnit>(true).Length;
-        cellCount = units > 0 ? units : fallbackCells;
+        cellCount = units > 0 ? units : Mathf.Max(1, Economy.fallbackCells);
     }
 
     /// <summary>
@@ -412,7 +429,7 @@ public class Pen : MonoBehaviour, IPen
     /// </summary>
     public string GetStatusLine()
     {
-        string label = GameState.Act <= 1 ? "Residents" : "Units";
+        string label = "Long pigs";
         int alive = AliveCount;
         int dead = pigs.Count - alive;
         string state;
@@ -432,8 +449,7 @@ public class Pen : MonoBehaviour, IPen
     private void Awake()
     {
         isPreview = GetComponentInParent<BuildingPreview>(true) != null;
-        sim = GetComponent<PenSimulation>();
-        feed = startFeed;
+        feed = FeedType.Standard;
         RecountCells();
     }
 
@@ -454,7 +470,6 @@ public class Pen : MonoBehaviour, IPen
     private void OnValidate()
     {
         cellCount = -1;
-        if (spawnWeightRange.y < spawnWeightRange.x) spawnWeightRange.y = spawnWeightRange.x;
     }
 
     // ---------- Debug (isolation testing, editor / development builds only) ----------
@@ -465,6 +480,7 @@ public class Pen : MonoBehaviour, IPen
     {
         if (isPreview) return;
         TickAutoShip(Time.deltaTime);
+        CheckOverCapacity(); // deaths / capacity changes do not pass through TryAddPig / RemovePig
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         DebugUpdate();
 #endif
@@ -508,11 +524,6 @@ public class Pen : MonoBehaviour, IPen
             target.RemovePig(pig);
             Debug.Log($"[Pen] Rehomed {LongPigNames.DisplayName(pig)}. {target.GetStatusLine()}", target);
         }
-        if (kb.f7Key.wasPressedThisFrame)
-        {
-            target.Feed = (FeedType)(((int)target.Feed + 1) % 3);
-            Debug.Log($"[Pen] Feed set to {target.Feed}.", target);
-        }
         if (kb.f8Key.wasPressedThisFrame)
         {
             int added = 0;
@@ -545,7 +556,7 @@ public class Pen : MonoBehaviour, IPen
         if (screen.z < 0f) return;
 
         Rect rect = new Rect(screen.x - 150f, Screen.height - screen.y - 12f, 300f, 24f);
-        GUI.Label(rect, $"{GetStatusLine()} | {feed}");
+        GUI.Label(rect, GetStatusLine());
     }
 #endif
 

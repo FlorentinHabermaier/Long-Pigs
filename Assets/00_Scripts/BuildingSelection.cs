@@ -10,8 +10,6 @@ public class BuildingSelection : MonoBehaviour
     [SerializeField] private BuildingGrid grid;
 
     [Header("Demolish")]
-    [Tooltip("Share of the building cost paid back on demolish (0.5 = 50%).")]
-    [SerializeField, Range(0f, 1f)] private float demolishRefund = 0.5f;
     [Tooltip("How long a refusal / refund message stays visible (seconds, unscaled).")]
     [SerializeField, Min(0.5f)] private float messageDuration = 3f;
 
@@ -29,20 +27,17 @@ public class BuildingSelection : MonoBehaviour
     /// <summary>True while <see cref="Message"/> is a refusal (shown in warning colour).</summary>
     public bool MessageIsWarning { get; private set; }
 
-    /// <summary>Share of the building cost refunded on demolish.</summary>
-    public float DemolishRefundShare => demolishRefund;
+    /// <summary>Share of the building cost refunded on demolish (EconomyConfig.demolishRefundShare).</summary>
+    public float DemolishRefundShare => GameConfig.Instance.Economy.demolishRefundShare;
 
     private string message = string.Empty;
     private float messageUntil = -1f;
     private int lastDemolishFrame = -1;
 
-    private float lastClickTime = -10f;
-    private Building lastClickBuilding;
 
     private void Awake()
     {
-        ResolveReferences();
-        InspectorUI.Ensure(); // the one inspector follows this selection
+        ResolveReferences(); // the LP building panel (UI2/Build/LPPanelHost) follows this selection
     }
 
     private bool Placing => buildingSystem != null && (buildingSystem.isPlacing || buildingSystem.IsPlacingBelts);
@@ -90,14 +85,8 @@ public class BuildingSelection : MonoBehaviour
         // Ghosts / previews are never selectable.
         if (clickedBuilding != null && clickedBuilding.GetComponentInParent<BuildingPreview>(true) != null) clickedBuilding = null;
 
-        // Double-click a building: select + frame it (ui-spec 8.2).
-        float now = Time.unscaledTime;
-        bool doubleClick = clickedBuilding != null && clickedBuilding == lastClickBuilding && now - lastClickTime < 0.35f;
-        lastClickTime = now;
-        lastClickBuilding = clickedBuilding;
-
+        // (The LP panel focuses the camera on the building itself; no double-click framing.)
         SelectBuilding(clickedBuilding);
-        if (doubleClick && InspectorUI.Instance != null) InspectorUI.Instance.Frame();
     }
 
     /// <summary>Selects a building from code (tutorial, bootstrap). Null clears the selection.</summary>
@@ -117,7 +106,7 @@ public class BuildingSelection : MonoBehaviour
 
     /// <summary>Money returned when the given building is demolished.</summary>
     public int GetRefund(Building building) =>
-        building == null ? 0 : Mathf.FloorToInt(building.PaidCost * demolishRefund);
+        building == null ? 0 : Mathf.FloorToInt(building.PaidCost * DemolishRefundShare);
 
     /// <summary>
     /// Reason why the building cannot be demolished right now, or null when it can.
@@ -130,7 +119,7 @@ public class BuildingSelection : MonoBehaviour
         if (pen != null && pen.Pigs != null && pen.Pigs.Count > 0)
         {
             int n = pen.Pigs.Count;
-            return $"Pen still holds {n} unit{(n == 1 ? "" : "s")}. Send them to the Butcher first.";
+            return $"Pen still holds {n} {(n == 1 ? "long pig" : "long pigs")}. Send them to the Harvestry first.";
         }
         return null;
     }
@@ -164,7 +153,8 @@ public class BuildingSelection : MonoBehaviour
             if (TryDemolish(b, out int refund, true)) { total += refund; done++; }
         }
         if (done > 0)
-            ShowMessage(done + (done == 1 ? " tile" : " tiles") + " removed." + (total > 0 ? $" +${total} recovered." : ""), false);
+            ShowMessage(done + (done == 1 ? " tile" : " tiles") + " removed." + (total > 0 ? $" +${total} recovered." : ""), false,
+                "CONVEYOR REMOVED" + (total > 0 ? " " + LPNames.MoneyDelta(total) : ""));
         return total;
     }
 
@@ -185,7 +175,7 @@ public class BuildingSelection : MonoBehaviour
         string blocker = GetDemolishBlocker(building);
         if (blocker != null)
         {
-            ShowMessage(blocker, true);
+            ShowMessage(blocker, true, building.GetComponentInChildren<Pen>() != null ? "EMPTY THE PEN FIRST" : "CAN'T DEMOLISH THAT NOW");
             DemolishRefused?.Invoke(building, blocker);
             return false;
         }
@@ -201,16 +191,18 @@ public class BuildingSelection : MonoBehaviour
         building.gameObject.SetActive(false);
         Destroy(building.gameObject);
 
-        if (!quiet) ShowMessage(refund > 0 ? $"{name} decommissioned. +${refund} recovered." : $"{name} decommissioned.", false);
+        if (!quiet) ShowMessage(refund > 0 ? $"{name} demolished. +${refund} recovered." : $"{name} demolished.", false,
+            (name + " DEMOLISHED" + (refund > 0 ? " " + LPNames.MoneyDelta(refund) : "")).ToUpperInvariant());
         return true;
     }
 
-    private void ShowMessage(string text, bool warning)
+    /// <summary>Keeps the long text in <see cref="Message"/> and shows the short form as the event banner.</summary>
+    private void ShowMessage(string text, bool warning, string banner)
     {
         message = text ?? string.Empty;
         MessageIsWarning = warning;
         messageUntil = Time.unscaledTime + messageDuration;
-        InspectorUI.Log(message, warning); // alert feed / log (no toast: ui-spec 7.5)
+        if (!string.IsNullOrEmpty(banner)) LPUI.Banner(banner, warning ? LPBannerKind.Bad : LPBannerKind.Neutral);
         if (warning) Debug.Log($"BuildingSelection: {text}", this);
     }
 }

@@ -6,57 +6,27 @@ using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Butcher ("Processing Station"). Lives on the butcher building's MODEL prefab.
+/// Harvestry (class name kept: Butcher). Lives on the Harvestry building's MODEL.
 ///
-/// Flow:
-///   GameEvents.PigSentToButcher -> static router -> queue of the least busy butcher
-///   -> per-pig timer (heavier units take longer) -> weight becomes Meat stored at the building
-///   -> GameEvents.PigProcessed is fired -> player clicks the building to collect the Meat
-///      into Services.Resources (ResourceType.Meat).
+/// Flow (UI 1.0, plan 2.3):
+///   GameEvents.PigSentToButcher -> static router -> queue of the least busy Harvestry
+///   -> per-long-pig timer (heavier ones take longer) -> the weight becomes Fresh Cut (ResourceType.Meat), which goes
+///      STRAIGHT into Services.Resources (no cold storage, no halt, no click-to-collect, no output crates)
+///   -> GameEvents.PigProcessed is fired.
 ///
-/// Cold storage is limited: when it is full the line halts until the player collects.
-/// Automation: units arriving on an INPUT belt join this butcher's line directly (GameEvents.PigSentToButcher is
-/// fired on arrival, so tallies and Marbles see them like a manual send). With an OUTPUT belt the Meat leaves in
-/// crates (up to AutomationBalance.MeatPerCrate each) instead of waiting for a click; a blocked belt falls back to
-/// cold storage and the click.
-/// All feedback is world-space (status line, progress bar, pulsing "ready" badge, popups);
-/// there is deliberately no welfare readout - a sick unit just yields visibly less ("trimmed").
+/// Automation: long pigs arriving on an INPUT conveyor join this line directly (GameEvents.PigSentToButcher is fired on
+/// arrival, so tallies see them like a manual send). Nothing leaves the Harvestry by conveyor.
+/// World feedback: progress bar and "+5 Fresh Cut" popups. There is deliberately no welfare readout - a sick long pig
+/// just yields visibly less ("trimmed").
 /// </summary>
 [DisallowMultipleComponent]
 public class Butcher : MonoBehaviour, IBeltConsumer
 {
     // ------------------------------------------------------------------ tunables
 
-    [Header("Processing")]
-    [Tooltip("Fixed seconds per unit, independent of weight.")]
-    [SerializeField, Min(0.1f)] private float baseSecondsPerPig = 3f;
-    [Tooltip("Additional seconds per kg of live weight (obese units block the line longer).")]
-    [SerializeField, Min(0f)] private float secondsPerKg = 0.04f;
-    [Tooltip("Processing speed bonus per building level above 1 (0.25 = +25% per level).")]
-    [SerializeField, Min(0f)] private float speedBonusPerLevel = 0.25f;
-
-    [Header("Yield")]
-    [Tooltip("Live weight (kg) that yields nothing: frame, offal, 'trim'. Meat = (weight - this) * meatPerKg * health factor.")]
-    [SerializeField, Min(0f)] private float yieldBaseKg = 50f; // ECO: 40 -> 50 (sim_v4.py: light 80 kg harvests were the dominant line)
-    [Tooltip("Meat per kg ABOVE yieldBaseKg. 0.12: a 60 kg unit gives 1 Meat, an 80 kg unit 3, a 90 kg market unit 4.8, a 120 kg GrowMax unit 8. " +
-             "Buying a unit and sending it straight back is therefore never worth it - growth is (Balance ECO, sim_v4.py).")]
-    [SerializeField, Min(0f)] private float meatPerKg = 0.12f; // ECO: 0.10 -> 0.12 (market weight stays ~5 Meat)
-    [Tooltip("Living units below this weight are refused by the pen panel and condemned (0 Meat) if they reach the line anyway.")]
-    [SerializeField, Min(0f)] private float minSlaughterWeightKg = 60f;
-    [Tooltip("Yield multiplier for a unit at Health 0 (lerps to 1 at Health 1). Unset health (0 on a living unit) is treated as healthy.")]
-    [SerializeField, Range(0f, 1f)] private float yieldAtZeroHealth = 0.6f;
-    [Tooltip("Below this health-based yield factor at least 1 Meat is trimmed, so '-N trimmed' stays visible at small yields.")]
-    [SerializeField, Range(0f, 1f)] private float trimVisibleBelowFactor = 0.9f;
-    [Tooltip("Minimum Meat per processed unit at or above the minimum slaughter weight.")]
-    [SerializeField, Min(0)] private int minMeatPerPig = 1;
-
-    [Header("Automation")]
-    [Tooltip("Units waiting in line before an input belt has to hold the next one (keeps the queue visible on the belt).")]
-    [SerializeField, Min(1)] private int beltQueueLimit = 3;
-
-    [Header("Cold storage")]
-    [Tooltip("Max Meat held at the building (~3 market units). The line halts before starting a unit that would not fit.")]
-    [SerializeField, Min(1)] private int storageCapacity = 24;
+    // Processing, yield and belt queue values come from GameConfig.Harvestry; the slaughter minimum from GameConfig.PigBalance.
+    private HarvestryConfig cfg;
+    private HarvestryConfig Cfg => cfg != null ? cfg : (cfg = GameConfig.Instance.Harvestry);
 
     [Header("Indicator (world space)")]
     [Tooltip("Optional designer-made object shown while Meat is ready (e.g. a crate sprite). The runtime badge is shown regardless.")]
@@ -79,18 +49,14 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     [SerializeField, Range(0f, 1f)] private float volume = 0.7f;
 
     [Header("Debug")]
-    [Tooltip("Editor / development builds only: Shift+F9 = send a stub unit to the butcher, Shift+F10 = collect all butchers.")]
+    [Tooltip("Editor / development builds only: Shift+F9 = send a stub long pig to the Harvestry, Shift+F10 = finish the running one.")]
     [SerializeField] private bool enableDebugKeys = false;
 
     // ------------------------------------------------------------------ public read-only state
 
     /// <summary>Living units lighter than this are not accepted for processing (shared with PenPanelUI).</summary>
-    public static float MinSlaughterWeightKg { get; private set; } = 60f;
+    public static float MinSlaughterWeightKg => GameConfig.Instance.PigBalance.minSlaughterKg;
 
-    public int StoredMeat => storedMeat;
-    public int StorageCapacity => storageCapacity;
-    public bool HasOutput => storedMeat > 0;
-    public bool IsStorageFull => isHalted;
     public bool IsProcessing => current != null;
     public LongPigData CurrentPig => current;
     public int QueueLength => queue.Count;
@@ -105,7 +71,7 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     public int EstimateMeat(LongPigData pig) => pig == null ? 0 : ComputeMeat(pig, out _);
     /// <summary>Game seconds this Butcher needs for one unit.</summary>
     public float EstimateSeconds(LongPigData pig) => pig == null ? 0f : ComputeDuration(pig);
-    /// <summary>True when a belt leaves this butcher (Meat is shipped in crates instead of stored).</summary>
+    /// <summary>True when a conveyor leaves this Harvestry (unused: nothing leaves by conveyor any more).</summary>
     public bool HasOutputBelt => building != null && ConveyorNetwork.HasOutput(building);
     /// <summary>True when a belt brings units into this butcher.</summary>
     public bool HasInputBelt => building != null && ConveyorNetwork.HasInput(building);
@@ -116,12 +82,19 @@ public class Butcher : MonoBehaviour, IBeltConsumer
         get
         {
             if (runEnded) return "Line closed";
-            if (isHalted) return $"Cold storage full ({storedMeat}/{storageCapacity}) - line halted" + (queue.Count > 0 ? $" (+{queue.Count} waiting)" : "");
-            if (current != null) return $"Processing {DisplayName(current)}" + (queue.Count > 0 ? $" (+{queue.Count} waiting)" : "");
-            if (storedMeat > 0) return HasOutputBelt ? $"{storedMeat} Meat waiting for the belt" : $"{storedMeat} Meat ready";
-            return GameState.Act <= 1 ? "Ready for the next guest" : "Awaiting units";
+            if (current != null) return $"Harvesting {DisplayName(current)}" + (queue.Count > 0 ? $" (+{queue.Count} waiting)" : "");
+            return queue.Count > 0 ? $"{queue.Count} {LPNames.LongPigs(queue.Count)} waiting" : "Waiting for long pigs";
         }
     }
+
+    /// <summary>Player-facing name of a long pig ("Edna", or "#0042" when it has no name).</summary>
+    public static string NameOf(LongPigData pig) => DisplayName(pig);
+
+    /// <summary>Total Fresh Cut this Harvestry has put into stock this run.</summary>
+    public int TotalFreshCut => totalFreshCut;
+
+    /// <summary>Fresh Cut from the last finished long pig (0 before the first).</summary>
+    public int LastYield => lastYield;
 
     // ------------------------------------------------------------------ static routing
 
@@ -144,10 +117,6 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     }
     /// <summary>Fired with the new holding count whenever a unit enters or leaves holding.</summary>
     public static event System.Action<int> UnassignedChanged;
-    public static int TotalStoredMeat
-    {
-        get { int sum = 0; foreach (var b in activeButchers) sum += b.storedMeat; return sum; }
-    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
@@ -212,8 +181,7 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     private readonly Queue<LongPigData> queue = new Queue<LongPigData>();
     private LongPigData current;
     private float timer, duration;
-    private int storedMeat;
-    private bool isHalted, wasHalted;
+    private int totalFreshCut, lastYield;
     private bool runEnded;
     private bool isLive;          // false when instantiated as a placement preview
     private bool registered;
@@ -247,7 +215,7 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
     private void Awake()
     {
-        MinSlaughterWeightKg = minSlaughterWeightKg;
+        cfg = GameConfig.Instance.Harvestry;
         isLive = GetComponentInParent<BuildingPreview>(true) == null;
         building = GetComponentInParent<Building>();
         modelBaseScale = transform.localScale;
@@ -330,11 +298,10 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     private void ShowHoldingPopup(int count)
     {
         if (count <= 0) return;
-        string noun = GameState.Act <= 1 ? (count == 1 ? "guest" : "guests") : "units";
-        SpawnPopup($"+{count} {noun} received from holding", statusColor);
+        SpawnPopup($"+{count} {LPNames.LongPigs(count)} received from holding", statusColor);
     }
 
-    /// <param name="handOver">true on demolish: pass queued units on and pay out stored Meat.</param>
+    /// <param name="handOver">true on demolish: pass queued long pigs on to another Harvestry (or holding).</param>
     private void Unregister(bool handOver)
     {
         if (!registered) return;
@@ -343,15 +310,13 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
         if (!handOver) return;
 
-        // Demolishing must not silently eat units or output: hand units on, pay out storage.
+        // Demolishing must not silently eat long pigs: hand them on.
         var leftovers = new List<LongPigData>();
         if (current != null) leftovers.Add(current);
         leftovers.AddRange(queue);
         current = null;
         queue.Clear();
         foreach (var pig in leftovers) Route(pig);
-
-        if (storedMeat > 0) Collect();
     }
 
     private void OnRunEnded(RunSummary _) => runEnded = true;
@@ -367,14 +332,8 @@ public class Butcher : MonoBehaviour, IBeltConsumer
             HandleDebugKeys();
 #endif
 
-        // World clicks only select (audit A1-1): collecting lives in the inspector (Collect button / C = Collect all).
-
+        // World clicks only select; Fresh Cut goes to stock by itself.
         if (!runEnded) TickProcessing(Time.deltaTime);
-        FlushToBelt();
-
-        if (isHalted && !wasHalted) PlayClip(haltedClip);
-        wasHalted = isHalted;
-
         RefreshIndicator();
     }
 
@@ -382,18 +341,7 @@ public class Butcher : MonoBehaviour, IBeltConsumer
     {
         if (current == null)
         {
-            isHalted = false;
             if (queue.Count == 0) return;
-
-            LongPigData next = queue.Peek();
-            int expected = ComputeMeat(next, out _);
-            // A unit that would overflow storage waits; an empty storage always accepts.
-            if (storedMeat > 0 && storedMeat + expected > storageCapacity)
-            {
-                isHalted = true;
-                return;
-            }
-
             current = queue.Dequeue();
             timer = 0f;
             duration = ComputeDuration(current);
@@ -411,12 +359,24 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
         bool condemned = IsUnderweight(pig);
         int meat = ComputeMeat(pig, out int trimmed, meatCarry, out meatCarry);
-        storedMeat += meat;
         pig.Alive = false;
+        lastYield = meat;
+        totalFreshCut += meat;
+
+        // Plan 2.3: Fresh Cut goes straight into the inventory.
+        if (meat > 0)
+        {
+            if (Services.Resources != null) Services.Resources.Add(ResourceType.Meat, meat);
+            else
+            {
+                debugCollectedTotal += meat;
+                Debug.Log($"[Butcher] +{meat} Fresh Cut (no Services.Resources yet, debug total {debugCollectedTotal}).");
+            }
+        }
 
         string text = condemned
-            ? $"Condemned: under {minSlaughterWeightKg:0} kg\n<size=65%>0 Meat</size>"
-            : $"+{meat} Meat";
+            ? $"Condemned: under {MinSlaughterWeightKg:0} kg\n<size=65%>0 Fresh Cut</size>"
+            : $"+{meat} Fresh Cut";
         if (!condemned && trimmed > 0) text += $"\n<size=65%>-{trimmed} trimmed</size>";
         SpawnPopup(text, statusColor);
         punch = Mathf.Max(punch, 0.5f);
@@ -427,15 +387,16 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
     private float ComputeDuration(LongPigData pig)
     {
-        float seconds = baseSecondsPerPig + Mathf.Max(0f, pig.Weight) * secondsPerKg;
+        HarvestryConfig c = Cfg;
+        float seconds = c.baseSecondsPerPig + Mathf.Max(0f, pig.Weight) * c.secondsPerKg;
         int level = building != null ? Mathf.Max(1, building.Level) : 1;
-        return seconds / (1f + speedBonusPerLevel * (level - 1));
+        return seconds / (1f + c.speedBonusPerLevel * (level - 1));
     }
 
     /// <summary>True when a living unit is too light to be processed (condemned, 0 Meat).</summary>
-    private bool IsUnderweight(LongPigData pig) => pig.Alive && pig.Weight < minSlaughterWeightKg;
+    private bool IsUnderweight(LongPigData pig) => pig.Alive && pig.Weight < MinSlaughterWeightKg;
 
-    /// <summary>Expected Meat (without the fractional carry) - used for the cold storage check.</summary>
+    /// <summary>Expected Fresh Cut (without the fractional carry).</summary>
     private int ComputeMeat(LongPigData pig, out int trimmed) => ComputeMeat(pig, out trimmed, 0f, out _);
 
     private int ComputeMeat(LongPigData pig, out int trimmed, float carry, out float carryOut)
@@ -444,106 +405,37 @@ public class Butcher : MonoBehaviour, IBeltConsumer
         carryOut = carry;
         if (IsUnderweight(pig)) return 0;
 
-        float raw = Mathf.Max(0f, pig.Weight - yieldBaseKg) * meatPerKg;
+        HarvestryConfig c = Cfg;
+        float raw = Mathf.Max(0f, pig.Weight - c.yieldBaseKg) * c.meatPerKg;
         // Health 0 on a living unit almost certainly means "not set by the sender" -> treat as healthy.
         float health = (pig.Health <= 0f && pig.Alive) ? 1f : Mathf.Clamp01(pig.Health);
-        float factor = Mathf.Lerp(yieldAtZeroHealth, 1f, health);
+        float factor = Mathf.Lerp(c.yieldAtZeroHealth, 1f, health);
 
         float total = raw * factor + carry;
         int meat = Mathf.FloorToInt(total);
         carryOut = total - meat;
-        if (pig.Alive && meat < minMeatPerPig) { meat = minMeatPerPig; carryOut = 0f; }
+        if (pig.Alive && meat < c.minMeatPerPig) { meat = c.minMeatPerPig; carryOut = 0f; }
 
         int full = Mathf.FloorToInt(raw + carry);
         // A visibly unwell unit always shows its loss, even at small yields.
-        if (factor < trimVisibleBelowFactor && meat >= full && full > minMeatPerPig) { meat = full - 1; carryOut = 0f; }
+        if (factor < c.trimVisibleBelowFactor && meat >= full && full > c.minMeatPerPig) { meat = full - 1; carryOut = 0f; }
         trimmed = Mathf.Max(0, full - meat);
         return meat;
     }
 
     // ------------------------------------------------------------------ automation
 
-    private float lastBeltPush = -10f;
-
-    /// <summary>Input belt: a unit joins this line while the queue is short; crates and a closed line refuse.</summary>
+    /// <summary>Input conveyor: a long pig joins this line while the queue is short; crates and a closed line refuse.</summary>
     public bool TryAcceptFromBelt(BeltItem item, ConveyorBelt from)
     {
         if (!isLive || runEnded || item == null || !item.IsUnit) return false;
-        if (queue.Count >= beltQueueLimit) return false;
+        if (queue.Count >= Cfg.beltQueueLimit) return false;
         LongPigData pig = item.Unit;
         if (pig == null || queue.Contains(pig) || current == pig) return true;
         queue.Enqueue(pig);
-        // Fired after the enqueue: Route() sees the unit is already in a line and leaves it here.
+        // Fired after the enqueue: Route() sees the long pig is already in a line and leaves it here.
         GameEvents.PigSentToButcher?.Invoke(pig);
         return true;
-    }
-
-    /// <summary>Output belt: cold storage leaves in crates as fast as the belt takes them.</summary>
-    private void FlushToBelt()
-    {
-        if (storedMeat <= 0 || building == null) return;
-        int amount = Mathf.Min(storedMeat, Mathf.Max(1, AutomationBalance.MeatPerCrate));
-        if (!ConveyorNetwork.TryPushOutput(building, BeltItem.ForCrate(ResourceType.Meat, amount))) return;
-        storedMeat -= amount;
-        isHalted = false;
-        lastBeltPush = Time.time;
-    }
-
-    // ------------------------------------------------------------------ collecting
-
-    private void HandleClick()
-    {
-        Mouse mouse = Mouse.current;
-        if (!CameraRig.WorldClickReleased(mouse)) return;
-        if (InputGate.BlockingModalOpen) return;
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
-        if (buildingSystem != null && buildingSystem.isPlacing) return;
-
-        Camera cam = viewCamera != null ? viewCamera : Camera.main;
-        if (cam == null) return;
-
-        Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
-        if (!Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-            return;
-
-        if (!IsPartOfThisBuilding(hit.collider.transform)) return;
-
-        if (storedMeat > 0) Collect();
-        else punch = Mathf.Max(punch, 0.2f);   // small acknowledgement, status line explains why
-    }
-
-    private bool IsPartOfThisBuilding(Transform t)
-    {
-        if (t.GetComponentInParent<Butcher>() == this) return true;
-        // Collider may sit on the Building root rather than the model.
-        return building != null && t.GetComponentInParent<Building>() == building;
-    }
-
-    /// <summary>Moves all stored Meat into Services.Resources. Returns the amount collected.</summary>
-    public int Collect()
-    {
-        int amount = storedMeat;
-        if (amount <= 0) return 0;
-        storedMeat = 0;
-        isHalted = false;
-
-        if (Services.Resources != null)
-        {
-            Services.Resources.Add(ResourceType.Meat, amount);
-        }
-        else
-        {
-            debugCollectedTotal += amount;
-            Debug.Log($"[Butcher] Collected {amount} Meat (no Services.Resources yet, debug total {debugCollectedTotal}).");
-        }
-
-        if (isActiveAndEnabled && indicatorRoot != null)
-        {
-            SpawnPopup($"+{amount} Meat collected", readyColor);
-            punch = 1f;
-            PlayClip(collectClip);
-        }
-        return amount;
     }
 
     // ------------------------------------------------------------------ debug
@@ -572,9 +464,8 @@ public class Butcher : MonoBehaviour, IBeltConsumer
 
         if (kb.f10Key.wasPressedThisFrame)
         {
-            int total = 0;
-            foreach (var b in activeButchers.ToArray()) total += b.Collect();
-            Debug.Log($"[Butcher][Debug] Collected {total} Meat from {activeButchers.Count} station(s).");
+            foreach (var b in activeButchers.ToArray()) if (b.current != null) b.timer = b.duration;
+            Debug.Log($"[Butcher][Debug] Finished the running long pig at {activeButchers.Count} Harvestry(s).");
         }
     }
 #endif
@@ -613,9 +504,6 @@ public class Butcher : MonoBehaviour, IBeltConsumer
         barFill.localScale = new Vector3(0f, 0.1f, 1f);
     }
 
-    /// <summary>Old world text (badge + status line). Off: BuildingBadges and the inspector replace it.</summary>
-    private static readonly bool ShowWorldText = false;
-
     private void RefreshIndicator()
     {
         if (indicatorRoot == null) return;
@@ -624,51 +512,20 @@ public class Butcher : MonoBehaviour, IBeltConsumer
         indicatorRoot.position = AnchorPosition();
         if (cam != null) indicatorRoot.rotation = cam.transform.rotation;
 
-        // With an output belt the Meat leaves by itself: the badge only asks for a click when the belt is backed up.
-        bool hasOutput = storedMeat > 0 && (Time.time - lastBeltPush > 1.5f || isHalted);
-
-        // Ready badge: the one thing that asks for a click. Pulses; red and faster when the line is halted.
-        // The world status badge (BuildingBadges) shows the count; the old text badge stays hidden (ui-spec 10).
+        // Old world text badge / status line stay hidden: the Harvestry panel carries the details.
         badgeLabel.gameObject.SetActive(false);
-        if (ShowWorldText)
-        {
-            bool showHint = GameState.Act <= 1;   // Act 1 teaches the click, later acts drop the hint
-            badgeLabel.text = showHint
-                ? $"{storedMeat} MEAT\n<size=40%>click to collect</size>"
-                : $"{storedMeat} MEAT";
-            badgeLabel.color = isHalted ? fullColor : readyColor;
-            float speed = isHalted ? 9f : 4f;
-            float amp = isHalted ? 0.12f : 0.06f;
-            badgeLabel.transform.localScale = Vector3.one * (1f + Mathf.Sin(Time.time * speed) * amp);
-        }
-        if (readyIndicator != null && readyIndicator.activeSelf != hasOutput)
-            readyIndicator.SetActive(hasOutput);
-
-        // Status line: only when something is happening (keeps idle farms quiet).
-        string status = null;
-        string waiting = queue.Count > 0 ? WaitingTag(queue.Count) : "";
-        if (runEnded) status = null;
-        else if (isHalted) status = "Cold storage full - line halted" + waiting;
-        else if (current != null)
-            status = (GameState.Act >= 3 ? DisplayName(current) : $"Processing {DisplayName(current)}") + waiting;
-        statusLabel.gameObject.SetActive(false); // the inspector and the world badge carry the status line
-        if (ShowWorldText)
-        {
-            statusLabel.text = status;
-            statusLabel.color = isHalted ? fullColor : statusColor;
-        }
+        statusLabel.gameObject.SetActive(false);
 
         // Progress bar
-        bool showBar = current != null || isHalted;
+        bool showBar = current != null;
         barRoot.gameObject.SetActive(showBar);
         if (showBar)
         {
-            float p = isHalted ? 1f : Progress01;
-            barFill.localScale = new Vector3(progressBarWidth * p, 0.1f, 1f);
-            barFillRenderer.color = isHalted ? fullColor : barFillColor;
+            barFill.localScale = new Vector3(progressBarWidth * Progress01, 0.1f, 1f);
+            barFillRenderer.color = barFillColor;
         }
 
-        // Squash punch on the model (collect / unit finished)
+        // Squash punch on the model (long pig finished)
         if (punch > 0f)
         {
             punch = Mathf.Max(0f, punch - Time.deltaTime * 4f);
@@ -683,23 +540,10 @@ public class Butcher : MonoBehaviour, IBeltConsumer
         UpdatePopups(cam);
     }
 
-    /// <summary>"+N waiting" tag. Act 3 drops the words and lets the count flicker (frantic line).</summary>
-    private static string WaitingTag(int count)
+    private static string DisplayName(LongPigData pig)
     {
-        if (GameState.Act >= 3)
-        {
-            // Irregular flicker: mostly visible, occasionally drops out or flashes bright.
-            float n = Mathf.PerlinNoise(Time.time * 6f, 0.37f);
-            string alpha = n < 0.3f ? "33" : n > 0.7f ? "FF" : "AA";
-            return $"  <alpha=#{alpha}>+{count}";
-        }
-        return $"  <alpha=#99>(+{count} waiting)";
-    }
-
-    private string DisplayName(LongPigData pig)
-    {
-        // Act 1: names. From Act 2 on the line only sees IDs.
-        if (GameState.Act <= 1 && !string.IsNullOrEmpty(pig.Name)) return pig.Name;
+        if (pig == null) return "";
+        if (!string.IsNullOrEmpty(pig.Name)) return pig.Name;
         return $"#{pig.Id:D4}";
     }
 

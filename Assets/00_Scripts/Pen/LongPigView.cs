@@ -16,21 +16,14 @@ public enum PigCondition { Normal, Obese, Starved, Sick, Injured, Dead }
 [Serializable]
 public class LongPigVisualSettings
 {
+    // Starved / obese / sick / market-ready thresholds come from GameConfig.PigBalance (same as the simulation).
     [Header("Condition thresholds (LongPigData)")]
-    [Tooltip("Weight (kg) below which a pig reads as starved.")]
-    public float starvedBelowKg = 35f;
-    [Tooltip("Weight (kg) above which a pig reads as obese.")]
-    public float obeseAboveKg = 120f;
-    [Tooltip("Health below which a pig reads as sick.")]
-    [Range(0f, 1f)] public float sickBelowHealth = 0.4f;
     [Tooltip("Health below which a highly stressed pig reads as injured (fight wounds).")]
     [Range(0f, 1f)] public float injuredBelowHealth = 0.65f;
     [Tooltip("Stress above which low health is read as injury instead of sickness.")]
     [Range(0f, 1f)] public float injuredAboveStress = 0.7f;
     [Tooltip("Stress above which a pig visibly fights / jostles.")]
     [Range(0f, 1f)] public float fightAboveStress = 0.7f;
-    [Tooltip("Weight (kg) from which a pig is ready for the butcher (used when no PenSimulation reports it).")]
-    public float marketReadyKg = 90f;
     [Tooltip("Read conditions from PenSimulation when it holds the pig (same rules as the pen panel), plus the raw thresholds above.")]
     public bool usePenSimulationConditions = true;
 
@@ -104,12 +97,13 @@ public class LongPigView : MonoBehaviour
         PenSimulation.Condition sim = PenSimulation.Condition.None;
         if (s.usePenSimulationConditions) PenSimulation.TryGetCondition(pig, out sim);
 
+        PigBalanceConfig b = GameConfig.Instance.PigBalance;
         if ((sim & PenSimulation.Condition.Injured) != 0 || (pig.Health < s.injuredBelowHealth && pig.Stress >= s.injuredAboveStress))
             return PigCondition.Injured;
-        if ((sim & PenSimulation.Condition.Sick) != 0 || pig.Health < s.sickBelowHealth) return PigCondition.Sick;
+        if ((sim & PenSimulation.Condition.Sick) != 0 || pig.Health < b.sickHealthThreshold) return PigCondition.Sick;
         if ((sim & (PenSimulation.Condition.Starving | PenSimulation.Condition.Underweight)) != 0
-            || (pig.Weight > 0f && pig.Weight < s.starvedBelowKg)) return PigCondition.Starved;
-        if ((sim & PenSimulation.Condition.Obese) != 0 || pig.Weight > s.obeseAboveKg) return PigCondition.Obese;
+            || (pig.Weight > 0f && pig.Weight < b.underweightKg)) return PigCondition.Starved;
+        if ((sim & PenSimulation.Condition.Obese) != 0 || pig.Weight > b.obeseKg) return PigCondition.Obese;
         return PigCondition.Normal;
     }
 
@@ -119,7 +113,7 @@ public class LongPigView : MonoBehaviour
         if (pig == null || !pig.Alive) return false;
         if (s.usePenSimulationConditions && PenSimulation.TryGetCondition(pig, out PenSimulation.Condition c))
             return (c & PenSimulation.Condition.MarketReady) != 0;
-        return pig.Weight >= s.marketReadyKg;
+        return pig.Weight >= PenSimulation.MarketWeightOf(Pen.FindPenOf(pig));
     }
 
     // ---------------------------------------------------------------- internals
@@ -131,7 +125,10 @@ public class LongPigView : MonoBehaviour
     private LongPigVisualSettings settings;
 
     private Transform bodyRoot;
-    private SpriteRenderer body;
+    private SpriteRenderer body;      // billboard sprite (null when the 3D model is used)
+    private LongPigModel model3D;     // stylised 3D long pig (null = sprite fallback)
+    private float fade3D = 1f;        // 3D models shrink away instead of fading (opaque materials)
+    private float turn3D;             // 3D models turn a little towards where they walk
     private SpriteRenderer shadow;
     private TextMeshPro label;
 
@@ -198,9 +195,14 @@ public class LongPigView : MonoBehaviour
         var bodyGo = new GameObject("Body");
         bodyGo.transform.SetParent(transform, false);
         bodyRoot = bodyGo.transform;
-        body = bodyGo.AddComponent<SpriteRenderer>();
-        if (owner.SpriteMaterial != null) body.sharedMaterial = owner.SpriteMaterial;
-        body.sortingOrder = 1;
+        // Stylised 3D model when Resources/Models/LongPig is there, else the billboard sprite.
+        model3D = LongPigModel.TryCreate(bodyRoot);
+        if (model3D == null)
+        {
+            body = bodyGo.AddComponent<SpriteRenderer>();
+            if (owner.SpriteMaterial != null) body.sharedMaterial = owner.SpriteMaterial;
+            body.sortingOrder = 1;
+        }
 
         var labelGo = new GameObject("Label");
         labelGo.transform.SetParent(transform, false);
@@ -427,7 +429,8 @@ public class LongPigView : MonoBehaviour
 
     private void SetAlpha(float a)
     {
-        Color c = body.color; c.a = baseTint.a * a; body.color = c;
+        if (body != null) { Color c = body.color; c.a = baseTint.a * a; body.color = c; }
+        else fade3D = a;
         Color sc = shadow.color; sc.a = shadowAlpha * a; shadow.color = sc;
         label.alpha = Mathf.Min(label.alpha, a);
     }
@@ -436,6 +439,11 @@ public class LongPigView : MonoBehaviour
 
     private void ApplyConditionLook(bool initial)
     {
+        if (model3D != null)
+        {
+            model3D.SetCondition(Condition);
+            return;
+        }
         Sprite s = owner.GetSprite(Condition);
         body.sprite = s;
         // Tints are strong enough to read from the default camera; silhouettes carry the condition too (colour-blind safe).
@@ -483,6 +491,11 @@ public class LongPigView : MonoBehaviour
 
         screenBoost = ScreenBoost(cam, transform.position, settings.baseHeight, settings.minBodyPixels, settings.maxScreenBoost);
         float h = settings.baseHeight * screenBoost;
+        if (model3D != null)
+        {
+            Animate3D(dt, cam, h, width, height, pop, squash, bob, shake, spawnT);
+            return;
+        }
         bodyRoot.localScale = new Vector3(h * width * pop * (1f - squash) * facing, h * height * pop * (1f + squash), h) * spawnT;
 
         // Billboard: face the camera, stand on the ground. Dead pigs lie on their side.
@@ -499,6 +512,34 @@ public class LongPigView : MonoBehaviour
             Color c = Color.Lerp(baseTint, new Color(1f, 0.55f, 0.5f, 1f), fightFlash * 0.6f);
             body.color = c;
         }
+        AnimateShadow(h, width, spawnT);
+    }
+
+    /// <summary>
+    /// The 3D long pig: stands upright (no billboard tilt), faces the camera's yaw and turns a little towards its
+    /// walking direction; same scale pop / squash / bob / limp / shiver as the sprite. Dead pigs lie on their side.
+    /// Leaving pigs shrink away (opaque materials cannot fade).
+    /// </summary>
+    private void Animate3D(float dt, Camera cam, float h, float width, float height, float pop, float squash, float bob, float shake, float spawnT)
+    {
+        float k = spawnT * fade3D;
+        float wide = h * width * pop * (1f - squash);
+        bodyRoot.localScale = new Vector3(wide, h * height * pop * (1f + squash), wide) * k;
+
+        float yaw = cam != null ? cam.transform.eulerAngles.y : 0f;
+        bool dead = Condition == PigCondition.Dead;
+        turn3D = Mathf.MoveTowards(turn3D, dead ? 0f : -facing * 25f, dt * 160f);
+        Quaternion face = Quaternion.Euler(0f, yaw + turn3D, 0f);
+        if (dead) face *= Quaternion.Euler(0f, 0f, 90f * facing);
+        bodyRoot.rotation = face;
+        bodyRoot.localPosition = new Vector3(shake, bob + (dead ? h * 0.15f * k : 0f), 0f);
+
+        if (!IsLeaving) model3D.SetFlash(fightFlash * 0.6f);
+        AnimateShadow(h, width, spawnT * fade3D);
+    }
+
+    private void AnimateShadow(float h, float width, float spawnT)
+    {
         shadow.transform.localScale = new Vector3(h * 0.9f * width, h * 0.9f * width, 1f) * spawnT * (marketReady ? 1.25f : 1f);
 
         // Ready for the butcher: a warm ring under the feet (the farm's "ready" colour, never a number).

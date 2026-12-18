@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 97ce27a1e96a543c0ad293e6fad8d046, type: 3}
+  m_Name: GameConfig
+  m_EditorClassIdentifier: Assembly-CSharp::GameConfig
+  pigBalance: {fileID: 11400000, guid: f7273ce58ba5542dbbacca79492afe5a, type: 2}
+  penSimulation: {fileID: 11400000, guid: 58ac6b93a4daf4a128747812f6533902, type: 2}
+  pigEconomy: {fileID: 11400000, guid: 40ecc1759f7ba457ab29628ed15138c9, type: 2}
+  feeds: {fileID: 11400000, guid: 6ef7ee84c33b44376bacdf8e429e2544, type: 2}
+  butchery: {fileID: 11400000, guid: 76efa097c39ea4c75978c8d37b3ff645, type: 2}
+  harvestry: {fileID: 11400000, guid: 8e308738fc03d4ab6b3afe047cb0ebae, type: 2}
+  automation: {fileID: 11400000, guid: 7d8b2af402b444b619c7c6dec093a0c6, type: 2}
+  penCostCurve: {fileID: 11400000, guid: 47847b9a8dc3d4b05bdff4df07cf738e, type: 2}
+  butcheryCostCurve: {fileID: 11400000, guid: 86371fa01d8214a0783f0fd354c152cc, type: 2}
+  economy: {fileID: 11400000, guid: 7f63ff7af2e1d453f8a4e85b42819b28, type: 2}
+  orderBalance: {fileID: 11400000, guid: 2ee59a8a8682043ebb7fc9e22b94a740, type: 2}
+  runSchedule: {fileID: 11400000, guid: f946c6de4b684419a8346621d500f21c, type: 2}
+  runRules: {fileID: 11400000, guid: d8428875d29c34436b3578c9fdce1edb, type: 2}

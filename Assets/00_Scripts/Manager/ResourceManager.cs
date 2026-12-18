@@ -12,27 +12,7 @@ using UnityEngine.InputSystem;
 [DefaultExecutionOrder(-1000)] // register before any other Awake/Start reads Services.Resources
 public class ResourceManager : MonoBehaviour, IResources
 {
-    [Serializable]
-    public struct StartingAmount
-    {
-        public ResourceType type;
-        [Min(0)] public int amount;
-    }
-
     public static ResourceManager Instance { get; private set; }
-
-    [Header("Starting stock (a run begins with this)")]
-    [Tooltip("Amounts each run starts with. Types not listed start at 0.")]
-    [SerializeField] private StartingAmount[] startingAmounts =
-    {
-        // Balance (P4, Docs/Prototype/Balance/sim_runtime.py): enough feed for the starter pen's first ~4 minutes,
-        // plus a "complimentary" GrowMax sample so the temptation exists from minute one.
-        // SIMP2, tested and rejected: 60 GrowMax at the start (the best competent line rose to 70-82 %).
-        new StartingAmount { type = ResourceType.Money,        amount = 500 },
-        new StartingAmount { type = ResourceType.FeedCheap,    amount = 60  },
-        new StartingAmount { type = ResourceType.FeedStandard, amount = 60  },
-        new StartingAmount { type = ResourceType.FeedGrowMax,  amount = 10  },
-    };
 
     [Header("Debug (testing in isolation)")]
     [Tooltip("Ctrl + 1..8 adds debugStep of that resource, Ctrl + Shift + 1..8 spends it, Ctrl + 0 resets to starting stock, Ctrl + 9 logs all amounts. Only active in the Editor and in Development builds, never in release builds.")]
@@ -195,31 +175,12 @@ public class ResourceManager : MonoBehaviour, IResources
 
     public bool Has(ResourceType type, int amount) => amount <= 0 || Get(type) >= amount;
 
-    /// <summary>Resets every resource to the configured starting stock (e.g. on run restart).</summary>
+    /// <summary>Resets every resource to the run start stock of EconomyConfig (e.g. on run restart).</summary>
     public void ResetToStartingAmounts() => ApplyStartingAmounts(notify: true);
 
-    public int GetStartingAmount(ResourceType type)
-    {
-        int sum = 0;
-        if (startingAmounts != null)
-        {
-            foreach (var s in startingAmounts)
-            {
-                if (s.type == type) sum += Mathf.Max(0, s.amount);
-            }
-        }
-        return sum;
-    }
+    public int GetStartingAmount(ResourceType type) => Mathf.Max(0, GameConfig.Instance.Economy.StartAmount(type));
 
-    public static ResourceType FeedResource(FeedType feed)
-    {
-        switch (feed)
-        {
-            case FeedType.Cheap: return ResourceType.FeedCheap;
-            case FeedType.GrowMax: return ResourceType.FeedGrowMax;
-            default: return ResourceType.FeedStandard;
-        }
-    }
+    public static ResourceType FeedResource(FeedType feed) => GameConfig.Instance.Feeds.Get(feed).resource;
 
     public static bool IsFeed(ResourceType t) =>
         t == ResourceType.FeedCheap || t == ResourceType.FeedStandard || t == ResourceType.FeedGrowMax;
@@ -294,14 +255,7 @@ public class ResourceManager : MonoBehaviour, IResources
     private void ApplyStartingAmounts(bool notify)
     {
         int[] old = (int[])amounts.Clone();
-        Array.Clear(amounts, 0, amounts.Length);
-        if (startingAmounts != null)
-        {
-            foreach (var s in startingAmounts)
-            {
-                if (IsValid(s.type)) amounts[(int)s.type] += Mathf.Max(0, s.amount);
-            }
-        }
+        for (int i = 0; i < amounts.Length; i++) amounts[i] = GetStartingAmount(AllTypes[i]);
 
         if (!notify)
         {
@@ -378,21 +332,4 @@ public class ResourceManager : MonoBehaviour, IResources
             default: return false;
         }
     }
-}
-
-/// <summary>
-/// Balance values other packages read (P4 owns the numbers; they match Docs/Prototype/Balance/sim_runtime.py).
-/// Building costs are applied by the bootstrap when it creates the runtime BuildingData.
-/// </summary>
-public static class EconomyBalance
-{
-    public const int PenCost = 150;            // 3x3 pen = 9 units recommended, 14 "density optimized"
-    public const int ButcherCost = 250;
-    public const int PlantCost = 250;
-    public const int FeedStoreCost = 100;
-
-    /// <summary>Units the pre-placed starter pen holds at scene start, and their mean weight (kg, +/-3).
-    /// ~1:30 to market weight (90 kg), so the first harvest comes early (F06).</summary>
-    public const int StarterUnits = 4;
-    public const float StarterUnitWeightKg = 75f;
 }

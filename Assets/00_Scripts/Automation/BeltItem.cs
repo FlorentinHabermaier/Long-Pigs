@@ -26,6 +26,7 @@ public sealed class BeltItem
     private Transform view;
     private TextMeshPro label;
     private SpriteRenderer sprite;
+    private LongPigModel model3D;
     private int labelAct = -1;
 
     public static BeltItem ForUnit(LongPigData pig) => new BeltItem { Unit = pig, Resource = ResourceType.Meat, Amount = 1 };
@@ -56,12 +57,26 @@ public sealed class BeltItem
         var body = new GameObject("Body");
         body.transform.SetParent(view, false);
         body.transform.localScale = Vector3.one * 0.62f;
-        sprite = body.AddComponent<SpriteRenderer>();
         PigCondition c = PigCondition.Normal;
         try { c = LongPigView.Evaluate(Unit, new LongPigVisualSettings()); }
-        catch (System.Exception) { /* visuals package missing a setting: keep the normal sprite */ }
-        sprite.sprite = PigSpriteLibrary.Get(c);
-        sprite.sortingOrder = 5;
+        catch (System.Exception) { /* visuals package missing a setting: keep the normal look */ }
+        // Stylised 3D long pig (1 unit tall under Body, so 0.62 on the belt) when the model is there, else the sprite.
+        model3D = LongPigModel.TryCreate(body.transform);
+        if (model3D != null)
+        {
+            model3D.SetCondition(c);
+            if (c == PigCondition.Dead)
+            {
+                body.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                body.transform.localPosition = new Vector3(0f, 0.62f * 0.15f, 0f);
+            }
+        }
+        else
+        {
+            sprite = body.AddComponent<SpriteRenderer>();
+            sprite.sprite = PigSpriteLibrary.Get(c);
+            sprite.sortingOrder = 5;
+        }
 
         var labelGo = new GameObject("Label");
         labelGo.transform.SetParent(view, false);
@@ -82,11 +97,42 @@ public sealed class BeltItem
         var go = new GameObject("BeltCrate");
         go.transform.SetParent(parent, false);
         view = go.transform;
+        if (BuildCrateModel()) return;
         Material wood = PlaceholderArt.Lit(PlaceholderArt.CrateWood);
         Material lid = PlaceholderArt.Lit(PlaceholderArt.ProductColor(Resource));
         float s = Mathf.Lerp(0.26f, 0.36f, Mathf.Clamp01(Amount / 6f));
         PlaceholderArt.Box(view, "Crate", new Vector3(0f, s * 0.5f, 0f), new Vector3(s, s * 0.8f, s), wood);
         PlaceholderArt.Box(view, "Lid", new Vector3(0f, s * 0.9f + 0.01f, 0f), new Vector3(s * 1.04f, 0.03f, s * 1.04f), lid);
+    }
+
+    /// <summary>
+    /// Stylised crate from Props.fbx ("BeltCrate": Crate + Lid) as child "Model" of the view: sized like the
+    /// placeholder (0.26 - 0.36 wide, growing with the amount), standing on the belt, the Lid tinted with the product
+    /// colour through a property block. False when the model is missing.
+    /// </summary>
+    private bool BuildCrateModel()
+    {
+        GameObject src = ModelLibrary.LoadPart("Props", "BeltCrate");
+        if (src == null) return false;
+        GameObject model = ModelLibrary.Spawn(src, view, "Props/BeltCrate");
+        float s = Mathf.Lerp(0.26f, 0.36f, Mathf.Clamp01(Amount / 6f));
+        float extra = ModelLibrary.TuneFor("Props/BeltCrate").scale;
+        ModelLibrary.FitInto(model.transform, view, new Vector2(s, s), extra);
+        // FitInto keeps the authored 0.30 when it fits: force the amount-based size.
+        if (ModelLibrary.TryGetBounds(model.transform, view, out Bounds b) && b.size.x > 1e-4f)
+        {
+            float k = s * extra / Mathf.Max(b.size.x, b.size.z);
+            model.transform.localScale *= k;
+            model.transform.localPosition *= k;
+        }
+        Transform lid = ModelLibrary.FindDeep(model.transform, "Lid");
+        Renderer lr = lid != null ? lid.GetComponent<Renderer>() : null;
+        if (lr != null)
+        {
+            Color c = PlaceholderArt.ProductColor(Resource);
+            for (int i = 0; i < lr.sharedMaterials.Length; i++) ModelLibrary.SetSlotColor(lr, i, c);
+        }
+        return true;
     }
 
     private void RefreshLabel()
@@ -107,7 +153,13 @@ public sealed class BeltItem
         {
             float bob = Mathf.Abs(Mathf.Sin(time * 7f + Unit.Id)) * 0.02f;
             view.position = position + Vector3.up * bob;
-            view.rotation = cameraRotation;
+            if (model3D != null)
+            {
+                // The 3D figure stands upright and faces the camera's yaw; only the label is a billboard.
+                view.rotation = Quaternion.Euler(0f, cameraRotation.eulerAngles.y, 0f);
+                if (label != null) label.transform.rotation = cameraRotation;
+            }
+            else view.rotation = cameraRotation;
             RefreshLabel();
         }
         else
@@ -122,6 +174,7 @@ public sealed class BeltItem
         view = null;
         label = null;
         sprite = null;
+        model3D = null;
     }
 
     /// <summary>

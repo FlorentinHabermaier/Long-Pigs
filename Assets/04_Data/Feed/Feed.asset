@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 67cb65149bafc428d83e4faeb4cecac6, type: 3}
+  m_Name: Feed
+  m_EditorClassIdentifier: Assembly-CSharp::FeedDefinition
+  feedType: 1
+  resource: 2
+  displayName: Feed
+  description: Everyday feed. Every long pig eats one ration every few seconds.
+  iconPath: resources/Feed
+  soldInStore: 1
+  pricePerSack: 3
+  sackSize: 1
+  profile:
+    weightGainPerMinute: 9
+    healthPerMinute: 0
+    stressPerMinute: 0.02
+  fightPressureBonus: 0
+  diseasePressureBonus: 0
+  unrestPerMinuteByAct:
+  - 0
+  - 0
+  - 0
+  treatmentCostFactor: 1

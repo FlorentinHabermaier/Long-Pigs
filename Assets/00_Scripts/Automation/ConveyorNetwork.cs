@@ -26,6 +26,11 @@ public class ConveyorNetwork : MonoBehaviour
 
     internal static bool ApplicationQuitting { get; private set; }
 
+    /// <summary>Set by any change of the network or the grid; the next Update re-picks every tile's model.</summary>
+    private static bool shapesDirty;
+    /// <summary>The grid whose OccupancyChanged we listen to (buildings behind a tile turn a curve straight).</summary>
+    private static BuildingGrid watchedGrid;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
     {
@@ -35,6 +40,8 @@ public class ConveyorNetwork : MonoBehaviour
         phase = 0f;
         Changed = null;
         Version = 0;
+        shapesDirty = false;
+        watchedGrid = null;
         ApplicationQuitting = false;
         Application.quitting -= OnQuit;
         Application.quitting += OnQuit;
@@ -63,6 +70,8 @@ public class ConveyorNetwork : MonoBehaviour
     {
         if (instance != this) return;
         instance = null;
+        if (watchedGrid != null) watchedGrid.OccupancyChanged -= OnOccupancyChanged;
+        watchedGrid = null;
         map.Clear();
         belts.Clear();
     }
@@ -76,6 +85,7 @@ public class ConveyorNetwork : MonoBehaviour
         Ensure();
         map[belt.Cell] = belt;
         if (!belts.Contains(belt)) belts.Add(belt);
+        Watch(belt.Grid);
         NotifyChanged();
         return true;
     }
@@ -91,8 +101,33 @@ public class ConveyorNetwork : MonoBehaviour
     internal static void NotifyChanged()
     {
         Version++;
+        shapesDirty = true;
         try { Changed?.Invoke(); }
         catch (Exception e) { Debug.LogException(e); }
+    }
+
+    private static void Watch(BuildingGrid grid)
+    {
+        if (grid == null || grid == watchedGrid) return;
+        if (watchedGrid != null) watchedGrid.OccupancyChanged -= OnOccupancyChanged;
+        watchedGrid = grid;
+        watchedGrid.OccupancyChanged += OnOccupancyChanged;
+    }
+
+    private static void OnOccupancyChanged(BuildingGrid grid) => shapesDirty = true;
+
+    /// <summary>
+    /// Straight / curve model of every tile (visual only). Runs once after a change: belts placed, removed, turned or
+    /// reversed (NotifyChanged) and buildings placed or removed (grid occupancy). Cheap: a few lookups per tile.
+    /// </summary>
+    private static void RefreshShapes()
+    {
+        shapesDirty = false;
+        for (int i = 0; i < belts.Count; i++)
+        {
+            ConveyorBelt b = belts[i];
+            if (b != null && b.IsLive) b.RefreshShape();
+        }
     }
 
     public static bool TryGetBelt(Vector2Int cell, out ConveyorBelt belt)
@@ -109,11 +144,13 @@ public class ConveyorNetwork : MonoBehaviour
     }
 
     /// <summary>
-    /// Items on belts that still move (their tile was not jammed for <paramref name="stuckAfterSeconds"/>). A dead-end
-    /// run holds its items forever; those must not count as "this will still become money".
+    /// Items on belts that still move (their tile was not blocked for <paramref name="stuckAfterSeconds"/>; negative =
+    /// AutomationConfig.flowingStuckAfterSeconds). A dead-end run holds its items forever; those must not count as
+    /// "this will still become money".
     /// </summary>
-    public static int FlowingItemCount(float stuckAfterSeconds = 10f)
+    public static int FlowingItemCount(float stuckAfterSeconds = -1f)
     {
+        if (stuckAfterSeconds < 0f) stuckAfterSeconds = ConveyorBelt.Config.flowingStuckAfterSeconds;
         int n = 0;
         foreach (var b in belts) if (b != null && b.BlockedSeconds < stuckAfterSeconds) n += b.ItemCount;
         return n;
@@ -236,6 +273,7 @@ public class ConveyorNetwork : MonoBehaviour
     private void Update()
     {
         float dt = Time.deltaTime;
+        if (shapesDirty) RefreshShapes();
         int n = belts.Count;
         if (n == 0) return;
         if (snapshot.Length < n) snapshot = new ConveyorBelt[Mathf.NextPowerOfTwo(n)];
@@ -244,7 +282,7 @@ public class ConveyorNetwork : MonoBehaviour
         if (dt > 0f)
         {
             dt = Mathf.Min(dt, 0.1f); // a hitch never teleports items through a queue
-            phase = Mathf.Repeat(phase + AutomationBalance.BeltSpeed * dt, 1f);
+            phase = Mathf.Repeat(phase + ConveyorBelt.Config.beltSpeed * dt, 1f);
             for (int i = 0; i < n; i++)
             {
                 ConveyorBelt b = snapshot[i];

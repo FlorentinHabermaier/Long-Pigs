@@ -5,23 +5,23 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// T13 - Run tracking and Game Over.
+/// T13 - Run tracking and run end (UI 1.0, plan 2.8).
 ///
 /// Listens to GameEvents and tallies the run into a RunSummary:
 ///   processed, died, covered up, orders met / missed, first names seen.
-/// Rules it enforces:
-///   - The third missed order (tunable) fires GameEvents.GameOver ("contract terminated").
-///   - ActChanged(4) ("time is up") fires GameEvents.Promoted.
-///   - Exactly one of the two fires per run; after that the tally is frozen.
+/// Run end (exactly one per run, after that the tally is frozen):
+///   - FIRED: <see cref="BrokeRule"/> calls <see cref="EndRun"/>(false) when the farm is broke -> GameEvents.GameOver.
+///   - PROMOTED: ActChanged(4) (the 20:00 clock ran out) -> EndRun(true) -> GameEvents.Promoted.
+///   Missed orders only count (no strikes). LPGameFlow.EndReason is set before the event fires.
 /// Persistence (PlayerPrefs, survives restarts):
-///   - Manager number: starts at 1, increments on the next run after a Game Over
+///   - Manager number: starts at 1, increments on the next run after being fired
 ///     ("A replacement manager has been assigned.").
 ///   - Cumulative body count: every processed or dead long pig, across all runs.
 ///     Written the moment it happens, so quitting does not erase anyone.
-///
-/// This is deliberately NOT a welfare meter. The only number shown during play is the
-/// contract strike counter ("performance notices"), which is a clear corporate goal,
-/// not a moral score. The full tally is only handed over at the end (RunSummary).
+///   - A run counts as "in progress" from LPGameFlow.StartRun (not while the main menu shows). Leaving a run
+///     voluntarily (pause menu MAIN MENU, restart / scene reload, quitting the app) is NOT a termination: only a
+///     real end (FIRED via BrokeRule, PROMOTED at 20:00) touches the manager number / termination counter.
+/// Nothing here is shown during play; the full tally is only handed over at the end (RunSummary).
 /// </summary>
 [DefaultExecutionOrder(-400)]
 public class RunTracker : MonoBehaviour
@@ -40,10 +40,11 @@ public class RunTracker : MonoBehaviour
 
     public static RunTracker Instance { get; private set; }
 
-    /// <summary>(missedSoFar, maxMissed). Fired after every missed order, before a possible Game Over.</summary>
-    public static event Action<int, int> StrikeReceived;
     /// <summary>Fired whenever any tally value changes (cheap, for optional HUD widgets).</summary>
     public static event Action TallyChanged;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics() => TallyChanged = null;
 
     /// <summary>Current manager number from PlayerPrefs (works without an instance, e.g. in a menu).</summary>
     public static int PersistentManagerNumber => Mathf.Max(1, PlayerPrefs.GetInt(PrefManagerNumber, 1));
@@ -55,17 +56,12 @@ public class RunTracker : MonoBehaviour
 
     // ------------------------------------------------------------ inspector
 
-    [Header("Contract")]
-    [Tooltip("Missed orders that terminate the contract (GDD: 3).")]
-    [SerializeField, Min(1)] private int maxMissedOrders = 3;
+    [Header("Run end")]
     [Tooltip("Act value of GameEvents.ActChanged that means 'time is up' and promotes the player.")]
     [SerializeField] private int timeUpAct = 4;
     [Tooltip("A promoted manager also leaves the farm, so the next run gets a new manager number. " +
              "Off by default: the GDD only replaces managers after a termination.")]
     [SerializeField] private bool replaceManagerAfterPromotion = false;
-    [Tooltip("A build that is quit mid-run counts as a termination on next launch (no escaping the counter). " +
-             "Never applies in the Editor, where stopping Play mode is normal.")]
-    [SerializeField] private bool abandonedRunCountsAsTermination = true;
 
     [Header("Names")]
     [Tooltip("Periodically read pigs from every IPen in the scene so names the player SAW are remembered, " +
@@ -77,32 +73,9 @@ public class RunTracker : MonoBehaviour
     [Tooltip("First tokens that are labels, not names (e.g. 'Unit #0347').")]
     [SerializeField] private string[] nonNameTokens = { "Unit", "Subject", "ID", "Batch", "Lot", "No", "Nr" };
 
-    [Header("HUD hook (all optional; assigned by the bootstrap or created at runtime)")]
-    [Tooltip("If no HUD label was assigned by Start, create a greeting banner and a strike line in the corporate HUD.")]
-    [SerializeField] private bool autoCreateHud = true;
-    [Tooltip("Shows 'Manager #N' greeting at run start, then hides.")]
-    [SerializeField] private TMP_Text greetingLabel;
-    [Tooltip("Optional panel toggled together with the greeting. Empty = the label itself.")]
-    [SerializeField] private GameObject greetingRoot;
-    [SerializeField, Min(0f)] private float greetingVisibleSeconds = 6f;
-    [Tooltip("Persistent strike display, e.g. 'Performance notices  ■ □ □'.")]
-    [SerializeField] private TMP_Text strikesLabel;
-    [SerializeField] private Color strikesNormalColor = new Color(0.82f, 0.86f, 0.90f);
-    [SerializeField] private Color strikesFinalColor = new Color(0.90f, 0.55f, 0.45f);
-    [SerializeField, Min(0f)] private float strikePulseSeconds = 1.2f;
-
-    [Header("Copy (Marbles / Corporate voice)")]
-    [SerializeField] private string greetingFirstRun = "Welcome to Sunny Acres, Manager #{0}! Fill the orders. Three missed orders and Corporate lets you go.";
-    [SerializeField] private string greetingReplacement = "Welcome, Manager #{0}! Your predecessor has been... rehomed. Fresh start! Three missed orders, remember.";
-    [SerializeField] private string strikesPrefix = "Performance notices";
-    [SerializeField] private string strikesFinalSuffix = "  - FINAL NOTICE";
-    [Tooltip("Strike glyphs. If the TMP font lacks the squares, use e.g. 'X' and 'o'.")]
-    [SerializeField] private string strikeFilledMark = "\u25A0";
-    [SerializeField] private string strikeEmptyMark = "\u25A1";
-
     [Header("Debug (new Input System, hold Ctrl+Alt; editor / development builds only, off by default)")]
     [Tooltip("Ctrl+Alt + M miss order, K complete order, P process pig, D pig dies, U cover-up, " +
-             "T time up, L log summary, R wipe persistent data.")]
+             "T time up, B fired (broke), L log summary, R wipe persistent data.")]
     [SerializeField] private bool debugKeys = false;
     [SerializeField] private bool logEvents = true;
 
@@ -111,7 +84,8 @@ public class RunTracker : MonoBehaviour
     private int processed, died, coveredUp, ordersMet, ordersMissed, ordersReceived, sentToButcher;
     private int managerNumber;
     private bool runEnded, promoted;
-    private bool pendingGameOver, pendingPromotion;
+    private bool pendingPromotion;
+    private bool runMarkedInProgress;
     private bool wasReplacement;
 
     private readonly HashSet<LongPigData> processedPigs = new HashSet<LongPigData>();
@@ -121,8 +95,6 @@ public class RunTracker : MonoBehaviour
     private readonly HashSet<LongPigData> namedBodies = new HashSet<LongPigData>();
 
     private float nextPenScan;
-    private float greetingHideAt = -1f;
-    private float strikePulseUntil = -1f;
     private int debugPigCounter;
 
     // ------------------------------------------------------------ public read API
@@ -135,28 +107,12 @@ public class RunTracker : MonoBehaviour
     public int OrdersMissed => ordersMissed;
     public int OrdersReceived => ordersReceived;
     public int SentToButcher => sentToButcher;
-    public int MaxMissedOrders => maxMissedOrders;
-    public int StrikesLeft => Mathf.Max(0, maxMissedOrders - ordersMissed);
-    public bool IsFinalNotice => !runEnded && ordersMissed == maxMissedOrders - 1;
     public bool RunEnded => runEnded;
     public bool WasPromoted => promoted;
     /// <summary>True when this run's manager replaced a terminated one.</summary>
     public bool IsReplacementManager => wasReplacement;
     /// <summary>First names of every body of this run (processed or died), in order. Unnamed bodies are not listed.</summary>
     public IReadOnlyList<string> FirstNamesSeen => firstNames;
-
-    /// <summary>Assigns HUD labels at runtime (bootstrap). Call before Start; null keeps a label unset.</summary>
-    public void SetHudLabels(TMP_Text greeting, TMP_Text strikes, GameObject greetingPanel = null)
-    {
-        greetingLabel = greeting;
-        strikesLabel = strikes;
-        greetingRoot = greetingPanel;
-        RefreshStrikesLabel();
-    }
-
-    public bool HasHud => greetingLabel != null || strikesLabel != null;
-
-    private GameObject GreetingObject => greetingRoot != null ? greetingRoot : (greetingLabel != null ? greetingLabel.gameObject : null);
 
     /// <summary>Snapshot of the run so far (also valid mid-run, e.g. for a pause screen).</summary>
     public RunSummary BuildSummary()
@@ -198,6 +154,7 @@ public class RunTracker : MonoBehaviour
         GameEvents.OrderMissed += OnOrderMissed;
         GameEvents.CoveredUp += OnCoveredUp;
         GameEvents.ActChanged += OnActChanged;
+        LPGameFlow.RunStartRequested += OnRunStartRequested;
     }
 
     private void OnDisable()
@@ -210,35 +167,36 @@ public class RunTracker : MonoBehaviour
         GameEvents.OrderMissed -= OnOrderMissed;
         GameEvents.CoveredUp -= OnCoveredUp;
         GameEvents.ActChanged -= OnActChanged;
+        LPGameFlow.RunStartRequested -= OnRunStartRequested;
     }
 
     private void Start()
     {
-        if (autoCreateHud && !HasHud)
-        {
-            TMP_Text strikes = CorporateHud.AddClusterLine("PerformanceNotices", 18f, FontStyles.Normal, 2);
-            GameObject panel = CorporateHud.CreateBanner("ManagerGreeting", -152f, 900f, 22f, out TMP_Text greeting);
-            greeting.fontStyle = FontStyles.Bold;
-            SetHudLabels(greeting, strikes, panel);
-        }
-        ShowGreeting();
-        RefreshStrikesLabel();
+        // The run may have been started before this component existed (menu skipped on "Try again").
+        if (LPGameFlow.RunStarted) MarkRunInProgress();
         nextPenScan = Time.unscaledTime + 0.5f;
     }
 
     private void OnDestroy()
     {
         if (Instance == this) Instance = null;
+        // Scene reload (MAIN MENU, restart / Try again) destroys this tracker: leaving voluntarily is not a walk-out.
+        ClearRunInProgress();
         PlayerPrefs.Save();
     }
 
     private void OnApplicationQuit()
     {
-#if UNITY_EDITOR
-        // Stopping Play mode is not an abandoned run.
-        if (!runEnded) PlayerPrefs.SetInt(PrefRunInProgress, 0);
-#endif
+        // Quitting the app (or stopping Play mode) mid-run is not a termination either.
+        ClearRunInProgress();
         PlayerPrefs.Save();
+    }
+
+    private void ClearRunInProgress()
+    {
+        if (!runMarkedInProgress) return;
+        runMarkedInProgress = false;
+        PlayerPrefs.SetInt(PrefRunInProgress, 0);
     }
 
     private void Update()
@@ -249,8 +207,6 @@ public class RunTracker : MonoBehaviour
             ScanPens();
         }
 
-        UpdateHud();
-
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         if (debugKeys) HandleDebugKeys();
 #endif
@@ -258,26 +214,18 @@ public class RunTracker : MonoBehaviour
 
     private void LateUpdate()
     {
-        // End-of-run events are fired one step after the triggering event, so every other
-        // OrderMissed / ActChanged listener (strike UI, sounds, Marbles lines) finishes first
+        // Promotion fires one step after ActChanged(4), so every other ActChanged listener finishes first
         // and the end screen never interrupts another handler halfway.
-        if (pendingGameOver) { pendingGameOver = false; FireGameOver(); }
-        else if (pendingPromotion) { pendingPromotion = false; FirePromotion(); }
+        if (pendingPromotion) { pendingPromotion = false; EndRun(true); }
     }
 
     // ------------------------------------------------------------ persistence
 
     private void BeginRunPersistence()
     {
+        // Only a real end sets this: EndRun(false) (fired) or a promotion with replaceManagerAfterPromotion.
+        // A stale RunInProgress flag (left run via menu / restart / quit, or a crash) is ignored on purpose.
         bool replacement = PlayerPrefs.GetInt(PrefReplacementPending, 0) == 1;
-
-        if (!replacement && abandonedRunCountsAsTermination && PlayerPrefs.GetInt(PrefRunInProgress, 0) == 1)
-        {
-            // The previous manager walked out mid-quarter. Corporate treats that as a termination.
-            replacement = true;
-            PlayerPrefs.SetInt(PrefTerminations, LifetimeTerminations + 1);
-            Log("Previous run was abandoned -> counted as termination.");
-        }
 
         managerNumber = PersistentManagerNumber;
         if (replacement)
@@ -292,11 +240,24 @@ public class RunTracker : MonoBehaviour
 
         wasReplacement = replacement;
         PlayerPrefs.SetInt(PrefReplacementPending, 0);
+        // The previous session's flag is consumed; this scene's run is marked when it really starts (not in the menu).
+        PlayerPrefs.SetInt(PrefRunInProgress, 0);
+        PlayerPrefs.Save();
+
+        Log($"Manager #{managerNumber}{(replacement ? " (replacement)" : "")} assigned, lifetime bodies {LifetimeBodyCount}.");
+    }
+
+    private void OnRunStartRequested(bool tutorial) => MarkRunInProgress();
+
+    /// <summary>The run really started (LPGameFlow.StartRun): quitting from now on counts as walking out.</summary>
+    private void MarkRunInProgress()
+    {
+        if (runMarkedInProgress || runEnded) return;
+        runMarkedInProgress = true;
         PlayerPrefs.SetInt(PrefRunInProgress, 1);
         PlayerPrefs.SetInt(PrefRunsStarted, LifetimeRunsStarted + 1);
         PlayerPrefs.Save();
-
-        Log($"Run started. Manager #{managerNumber}{(replacement ? " (replacement)" : "")}, lifetime bodies {LifetimeBodyCount}.");
+        Log($"Run started. Manager #{managerNumber}.");
     }
 
     private void AddBodyToLifetimeCount()
@@ -379,58 +340,51 @@ public class RunTracker : MonoBehaviour
 
     private void OnOrderMissed()
     {
-        if (runEnded || pendingGameOver) return;
+        if (runEnded) return;
+        // UI 1.0: missed orders only count (the penalty is OrderManager's); no strikes, no game over.
         ordersMissed++;
-        Log($"Order missed: performance notice {ordersMissed}/{maxMissedOrders}.");
-
-        strikePulseUntil = Time.unscaledTime + strikePulseSeconds;
-        RefreshStrikesLabel();
-        StrikeReceived?.Invoke(ordersMissed, maxMissedOrders);
+        Log($"Order missed ({ordersMissed} this run).");
         TallyChanged?.Invoke();
-
-        if (ordersMissed >= maxMissedOrders) pendingGameOver = true;
     }
 
     private void OnActChanged(int act)
     {
         if (runEnded) return;
-        if (act >= timeUpAct && !pendingGameOver) pendingPromotion = true;
+        if (act >= timeUpAct) pendingPromotion = true;
     }
 
     // ------------------------------------------------------------ run end
 
-    private void FireGameOver()
+    /// <summary>
+    /// Ends the run once (later calls are ignored): promoted = 20:00 reached (GameEvents.Promoted), otherwise fired
+    /// (GameEvents.GameOver; BrokeRule). Sets <see cref="LPGameFlow.EndReason"/> first, then saves the persistent
+    /// counters, then fires the event (listeners isolated).
+    /// </summary>
+    public void EndRun(bool promoted)
     {
         if (runEnded) return;
         runEnded = true;
-        promoted = false;
+        pendingPromotion = false;
+        this.promoted = promoted;
+        LPGameFlow.EndReason = promoted ? LPGameFlow.ReasonPromoted : LPGameFlow.ReasonBroke;
 
-        PlayerPrefs.SetInt(PrefReplacementPending, 1);
+        if (promoted)
+        {
+            PlayerPrefs.SetInt(PrefReplacementPending, replaceManagerAfterPromotion ? 1 : 0);
+            PlayerPrefs.SetInt(PrefPromotions, LifetimePromotions + 1);
+        }
+        else
+        {
+            PlayerPrefs.SetInt(PrefReplacementPending, 1);
+            PlayerPrefs.SetInt(PrefTerminations, LifetimeTerminations + 1);
+        }
         PlayerPrefs.SetInt(PrefRunInProgress, 0);
-        PlayerPrefs.SetInt(PrefTerminations, LifetimeTerminations + 1);
         PlayerPrefs.Save();
 
         RunSummary summary = BuildSummary();
-        Log($"GAME OVER - contract terminated. {SummaryLine(summary)}");
-        RefreshStrikesLabel();
-        GameEvents.GameOver?.Invoke(summary);
-    }
-
-    private void FirePromotion()
-    {
-        if (runEnded) return;
-        runEnded = true;
-        promoted = true;
-
-        PlayerPrefs.SetInt(PrefReplacementPending, replaceManagerAfterPromotion ? 1 : 0);
-        PlayerPrefs.SetInt(PrefRunInProgress, 0);
-        PlayerPrefs.SetInt(PrefPromotions, LifetimePromotions + 1);
-        PlayerPrefs.Save();
-
-        RunSummary summary = BuildSummary();
-        Log($"PROMOTED - Regional Manager. {SummaryLine(summary)}");
-        RefreshStrikesLabel();
-        GameEvents.Promoted?.Invoke(summary);
+        Log((promoted ? "PROMOTED - Regional Manager. " : "FIRED - the farm went broke. ") + SummaryLine(summary));
+        if (promoted) LPEvents.Each(GameEvents.Promoted, h => h(summary));
+        else LPEvents.Each(GameEvents.GameOver, h => h(summary));
     }
 
     // ------------------------------------------------------------ names
@@ -489,65 +443,6 @@ public class RunTracker : MonoBehaviour
         return $"#{pig.Id:D4}";
     }
 
-    // ------------------------------------------------------------ HUD
-
-    private void ShowGreeting()
-    {
-        if (greetingLabel == null) return;
-        string format = wasReplacement ? greetingReplacement : greetingFirstRun;
-        greetingLabel.text = SafeFormat(format, managerNumber);
-        if (GreetingObject != null) GreetingObject.SetActive(true);
-        greetingHideAt = greetingVisibleSeconds > 0f ? Time.unscaledTime + greetingVisibleSeconds : -1f;
-    }
-
-    private void UpdateHud()
-    {
-        if (GreetingObject != null && greetingHideAt > 0f && Time.unscaledTime >= greetingHideAt)
-        {
-            GreetingObject.SetActive(false);
-            greetingHideAt = -1f;
-        }
-
-        if (strikesLabel != null)
-        {
-            Color baseColor = IsFinalNotice || runEnded && !promoted ? strikesFinalColor : strikesNormalColor;
-            if (strikePulseUntil > 0f && Time.unscaledTime < strikePulseUntil)
-            {
-                // Short pulse so a new strike is noticed even mid-crisis.
-                float t = Mathf.PingPong(Time.unscaledTime * 6f, 1f);
-                strikesLabel.color = Color.Lerp(baseColor, strikesFinalColor, t);
-                strikesLabel.transform.localScale = Vector3.one * (1f + 0.08f * t);
-            }
-            else
-            {
-                strikesLabel.color = baseColor;
-                strikesLabel.transform.localScale = Vector3.one;
-            }
-        }
-    }
-
-    private void RefreshStrikesLabel()
-    {
-        if (strikesLabel == null) return;
-        var sb = new System.Text.StringBuilder();
-        if (managerNumber > 0) sb.Append("Manager #").Append(managerNumber).Append("  ·  ");
-        sb.Append(strikesPrefix);
-        sb.Append("  ");
-        for (int i = 0; i < maxMissedOrders; i++)
-        {
-            sb.Append(i < ordersMissed ? strikeFilledMark : strikeEmptyMark);
-            if (i < maxMissedOrders - 1) sb.Append(' ');
-        }
-        if (IsFinalNotice) sb.Append(strikesFinalSuffix);
-        strikesLabel.text = sb.ToString();
-    }
-
-    private static string SafeFormat(string format, object arg)
-    {
-        try { return string.Format(format ?? "", arg); }
-        catch (FormatException) { return format; }
-    }
-
     // ------------------------------------------------------------ debug
 
     private void HandleDebugKeys()
@@ -563,6 +458,7 @@ public class RunTracker : MonoBehaviour
         if (kb.kKey.wasPressedThisFrame) GameEvents.OrderCompleted?.Invoke();
         if (kb.uKey.wasPressedThisFrame) GameEvents.CoveredUp?.Invoke();
         if (kb.tKey.wasPressedThisFrame) GameEvents.ActChanged?.Invoke(timeUpAct);
+        if (kb.bKey.wasPressedThisFrame) EndRun(false);
         if (kb.pKey.wasPressedThisFrame) GameEvents.PigProcessed?.Invoke(MakeDebugPig());
         if (kb.dKey.wasPressedThisFrame) GameEvents.PigDied?.Invoke(MakeDebugPig());
         if (kb.lKey.wasPressedThisFrame)

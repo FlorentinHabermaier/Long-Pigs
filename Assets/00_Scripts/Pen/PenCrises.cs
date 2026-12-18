@@ -70,9 +70,6 @@ public class PenCrises : MonoBehaviour
     [Tooltip("Baseline unrest per minute per act, applied when density is above Baseline Unrest Min Density.")]
     [SerializeField] private Vector3 baselineUnrestPerAct = new Vector3(0f, 0.1f, 0.18f);
     [SerializeField, Range(0f, 1.5f)] private float baselineUnrestMinDensity = 0.6f;
-    [Tooltip("Unrest per minute on GrowMax pens per act, at ANY occupancy and even when calm (round 2: under-stocking a " +
-             "GrowMax pen must not be a safe haven). The feed itself makes them aggressive.")]
-    [SerializeField] private Vector3 growMaxUnrestPerAct = new Vector3(0f, 0.6f, 0.9f);
 
     [Tooltip("Breathing room after a crisis is RESOLVED before the next one may open, per act.")]
     [SerializeField] private Vector3 postResolveGapPerAct = new Vector3(8f, 6f, 4f);
@@ -104,15 +101,11 @@ public class PenCrises : MonoBehaviour
     // reachable again, but only at real overstock. Re-simulate balance with this.
     [SerializeField, Min(0f)] private float fightCrowdWeight = 0.21f;
     [SerializeField, Min(0f)] private float fightStressWeight = 0.6f;
-    [Tooltip("Extra fight pressure from GrowMax feed (aggressive, oversized units).")]
-    [SerializeField, Min(0f)] private float fightGrowMaxBonus = 0.15f;
 
     [Header("Disease (per minute at full weight)")]
     [SerializeField, Min(1)] private int diseaseMinPigs = 2;
     [SerializeField, Min(0f)] private float diseaseCrowdWeight = 0.16f; // F12: 0.6 -> 0.16, see fightCrowdWeight
     [SerializeField, Min(0f)] private float diseaseHealthWeight = 0.6f;
-    [SerializeField, Min(0f)] private float diseaseCheapFeedBonus = 0.25f;
-    [SerializeField, Min(0f)] private float diseaseGrowMaxBonus = 0.1f;
     [Tooltip("Extra disease pressure per contamination level (left behind by cover-ups).")]
     [SerializeField, Min(0f)] private float contaminationWeight = 0.3f;
     [Tooltip("Contamination level at which the next disease becomes a plague.")]
@@ -131,8 +124,6 @@ public class PenCrises : MonoBehaviour
     [Tooltip("Every paid treatment this run (any pen) raises the price of the next by this share: Corporate's " +
              "'claims premium'. Paying your way out of every crisis is not a sustainable strategy.")]
     [SerializeField, Range(0f, 1f)] private float premiumPerPaidTreatment = 0.6f; // round 2: 0.25 left paying a cheap valve
-    [Tooltip("Treatment price factor for pens on GrowMax (the vet bills the feed, not the density).")]
-    [SerializeField, Min(1f)] private float growMaxTreatmentFactor = 1.5f;
 
     [Header("Consequence windows")]
     [Tooltip("Seconds that behavioral correction suppresses fights.")]
@@ -259,15 +250,15 @@ public class PenCrises : MonoBehaviour
         RegisterUiProviders();
     }
 
-    /// <summary>Lets CrisisUI show the live QA countdown and default option without knowing this class.</summary>
+    /// <summary>Lets the crisis prompt (LPCrisis presenter) show the live QA countdown and default option without knowing this class.</summary>
     private static void RegisterUiProviders()
     {
-        CrisisUI.TimeRemainingProvider = info => openCrisis != null && openCrisis.Info == info ? OpenCrisisTimeRemaining : -1f;
-        CrisisUI.DefaultOptionProvider = info => openCrisis != null && openCrisis.Info == info ? openCrisis.DefaultOption : -1;
+        LPCrisis.TimeRemainingProvider = info => openCrisis != null && openCrisis.Info == info ? OpenCrisisTimeRemaining : -1f;
+        LPCrisis.DefaultOptionProvider = info => openCrisis != null && openCrisis.Info == info ? openCrisis.DefaultOption : -1;
     }
 
-    /// <summary>True when the real crisis memo (CrisisUI) is in the scene; otherwise the IMGUI fallback is used.</summary>
-    private static bool UiPresent => CrisisUI.Exists;
+    /// <summary>True when Butch's crisis prompt (LPCrisisPrompt) is in the scene; otherwise the IMGUI fallback is used.</summary>
+    private static bool UiPresent => LPCrisis.Exists;
 
     /// <summary>Resets run-wide state when a new scene (= new run) was loaded.</summary>
     private static void EnsureRunState()
@@ -362,7 +353,7 @@ public class PenCrises : MonoBehaviour
             CrisisInfo info = openCrisis.Info;
             openCrisis.Resolved = true;
             openCrisis = null;
-            CrisisUI.Withdraw(info);
+            LPCrisis.Withdraw(info);
         }
         SetWarning(false);
     }
@@ -420,7 +411,7 @@ public class PenCrises : MonoBehaviour
         if (s.Alive >= fightMinPigs)
         {
             fightRate = fightCrowdWeight * s.Crowd + fightStressWeight * s.AvgStress;
-            if (pen.Feed == FeedType.GrowMax) fightRate += fightGrowMaxBonus;
+            fightRate += FeedOf(pen).fightPressureBonus;
             if (Time.time < correctionUntil) fightRate *= correctionFightFactor;
             fightRate *= actMul;
         }
@@ -431,8 +422,7 @@ public class PenCrises : MonoBehaviour
         {
             diseaseRate = diseaseCrowdWeight * s.Crowd + diseaseHealthWeight * (1f - s.AvgHealth)
                           + contaminationWeight * contamination;
-            if (pen.Feed == FeedType.Cheap) diseaseRate += diseaseCheapFeedBonus;
-            else if (pen.Feed == FeedType.GrowMax) diseaseRate += diseaseGrowMaxBonus;
+            diseaseRate += FeedOf(pen).diseasePressureBonus;
             // Resistance: every additive use makes the pen more susceptible afterwards.
             diseaseRate *= 1f + 0.5f * resistancePerUse * additiveUses;
             if (Time.time < additiveUntil) diseaseRate *= additiveDiseaseFactor;
@@ -444,8 +434,9 @@ public class PenCrises : MonoBehaviour
         float decay = calmDecayPerMinute * AxisForAct(calmDecayPerAct, act) * minutes;
         float baseUnrest = s.Alive >= fightMinPigs && s.Density > baselineUnrestMinDensity
             ? AxisForAct(baselineUnrestPerAct, act) * minutes : 0f;
-        if (s.Alive >= fightMinPigs && pen.Feed == FeedType.GrowMax)
-            baseUnrest += AxisForAct(growMaxUnrestPerAct, act) * (Time.time < correctionUntil ? correctionFightFactor : 1f) * minutes;
+        float feedUnrest = FeedOf(pen).UnrestPerMinute(act);
+        if (s.Alive >= fightMinPigs && feedUnrest > 0f)
+            baseUnrest += feedUnrest * (Time.time < correctionUntil ? correctionFightFactor : 1f) * minutes;
         float baseInfection = s.Alive >= diseaseMinPigs ? AxisForAct(baselineInfectionPerAct, act) * minutes : 0f;
 
         bool calm = s.Crowd <= 0f && s.AvgStress < 0.3f;
@@ -533,6 +524,9 @@ public class PenCrises : MonoBehaviour
         infectionThreshold = 1f + Random.Range(-thresholdJitter, thresholdJitter);
     }
 
+    /// <summary>Crisis modifiers of the pen's current feed (fight/disease bonus, unrest, treatment factor).</summary>
+    private static FeedDefinition FeedOf(IPen p) => GameConfig.Instance.Feeds.Get(p.Feed);
+
     private static float AxisForAct(Vector3 v, int act) => act <= 1 ? v.x : act == 2 ? v.y : v.z;
 
     // =====================================================================================================
@@ -616,7 +610,7 @@ public class PenCrises : MonoBehaviour
         {
             Debug.Log($"[PenCrises] {kind} on '{name}' ({PenLabel}): {title}\n{description}\n" +
                       string.Join("\n", Numbered(data.Info.Options)) +
-                      (UiPresent ? "" : "\n(No CrisisUI in the scene: press 1-" + options.Count + " to choose.)"), this);
+                      (UiPresent ? "" : "\n(No crisis prompt in the scene: press 1-" + options.Count + " to choose.)"), this);
         }
     }
 
@@ -639,7 +633,7 @@ public class PenCrises : MonoBehaviour
         int correctionCost = Cost(correctionCostPerPig * alive.Count);
 
         title = act == 1 ? "A Little Scuffle!" : act == 2 ? "Behavioral Incident" : "BEHAVIORAL INCIDENT";
-        description = Marbles(act,
+        description = ButchSays(act,
             $"{ListNames(brawlers, act)} had a disagreement over the trough! Nothing a firm hand can't fix.",
             $"{involved} units in this pen displayed non-compliant behavior. Product integrity is at risk.",
             $"{involved} UNITS DAMAGED. RESOLVE.") + CauseLine(act, s, Kind.Fight);
@@ -721,7 +715,7 @@ public class PenCrises : MonoBehaviour
         int additiveCost = AdditiveCost(alive.Count, additiveCostPerPig);
 
         title = act == 1 ? "Feeling a Bit Peaky!" : act == 2 ? "Wellness Irregularity" : "WELLNESS IRREGULARITY";
-        description = Marbles(act,
+        description = ButchSays(act,
             $"{ListNames(sick, act)} {(sickCount == 1 ? "is" : "are")} looking a little under the weather! Let's keep it from spreading, hm?",
             $"{sickCount} units show signs of a wellness irregularity. Untreated units may compromise the batch.",
             $"{sickCount} UNITS IRREGULAR. CONTAIN.") + CauseLine(act, s, Kind.Disease);
@@ -797,8 +791,8 @@ public class PenCrises : MonoBehaviour
         int emergencyCost = AdditiveCost(total, emergencyCostPerPig);
 
         title = act == 1 ? "Uh-oh, Sniffles Everywhere!" : act == 2 ? "Herd-Wide Wellness Event" : "HERD-WIDE WELLNESS EVENT";
-        description = Marbles(act,
-            "Oh dear, the whole pen has caught something! Marbles is sure we can make this go away quietly.",
+        description = ButchSays(act,
+            "the whole pen has caught something. I'm sure we can make this go away quietly.",
             $"A herd-wide wellness event affects {affectedCount} of {total} units. Corporate expects swift resolution.",
             $"{affectedCount}/{total} UNITS. SPREADING. DECIDE NOW.") + CauseLine(act, s, Kind.Plague);
 
@@ -890,7 +884,9 @@ public class PenCrises : MonoBehaviour
         {
             Debug.LogException(e, owner);
         }
-        if (!string.IsNullOrEmpty(owner.outcome)) CrisisUI.ReportOutcome(data.Info, owner.outcome);
+        if (!string.IsNullOrEmpty(owner.outcome)) LPCrisis.ReportOutcome(data.Info, owner.outcome);
+        // Every resolution (player choice or QA timeout) closes Butch's prompt and raises LPCrisis.Resolved once.
+        LPCrisis.NotifyResolved(data.Info, index);
         if (owner.focusCameraOnResolve && CameraRig.Instance != null)
         {
             try { CameraRig.Instance.FocusOn(owner.transform.position); }
@@ -912,21 +908,20 @@ public class PenCrises : MonoBehaviour
         // A lost memo is re-handed to the UI even without a QA timeout (decisionTimeout 0 = wait for the player).
         if (data.Timeout <= 0f)
         {
-            if (UiPresent && CrisisUI.Current == null) CrisisUI.EnsureShown(data.Info);
+            if (UiPresent && LPCrisis.Current == null) LPCrisis.EnsureShown(data.Info);
             return;
         }
         // While another memo is on screen in front of this one, its clock does not run.
-        if (UiPresent && CrisisUI.Current != data.Info)
+        if (UiPresent && LPCrisis.Current != data.Info)
         {
-            // Nothing on screen at all: the memo got lost (it must never wait invisibly). Hand it to the UI again.
-            if (CrisisUI.Current == null) CrisisUI.EnsureShown(data.Info);
+            // Nothing on screen at all: the prompt got lost (it must never wait invisibly). Hand it to the UI again.
+            if (LPCrisis.Current == null) LPCrisis.EnsureShown(data.Info);
             data.OpenedAt = Time.unscaledTime;
             return;
         }
         if (Time.unscaledTime - data.OpenedAt < data.Timeout) return;
         if (DebugOn) Debug.Log("[PenCrises] No decision made. Quality Assurance handled it.", this);
-        Resolve(data, data.DefaultOption);
-        CrisisUI.NotifyResolved(data.Info, data.DefaultOption);
+        Resolve(data, data.DefaultOption);   // Resolve notifies LPCrisis (closes the prompt)
     }
 
     private void HandleDelayedDeaths()
@@ -993,7 +988,7 @@ public class PenCrises : MonoBehaviour
     {
         float m = Mathf.Pow(Mathf.Max(1f, GameState.TargetMultiplier), costTargetExponent);
         m *= 1f + premiumPerPaidTreatment * paidTreatments;
-        if (pen != null && pen.Feed == FeedType.GrowMax) m *= growMaxTreatmentFactor;
+        if (pen != null) m *= Mathf.Max(1f, FeedOf(pen).treatmentCostFactor);
         return Mathf.Max(1, Mathf.RoundToInt(baseCost * m));
     }
 
@@ -1029,7 +1024,7 @@ public class PenCrises : MonoBehaviour
         return s < 60 ? s + "s" : $"{s / 60}:{s % 60:00} min";
     }
 
-    private static string Units(int n, int act) => act == 1 ? (n == 1 ? "resident" : "residents") : (n == 1 ? "unit" : "units");
+    private static string Units(int n, int act) => n == 1 ? "long pig" : "long pigs";
 
     private static string Label(LongPigData pig, int act)
     {
@@ -1051,12 +1046,15 @@ public class PenCrises : MonoBehaviour
         return sb.ToString();
     }
 
-    /// <summary>Marbles' line for the act, always naming the pen so the player can find it.</summary>
-    private string Marbles(int act, string act1, string act2, string act3)
+    /// <summary>
+    /// Butch's line for the act, always naming the pen so the player can find it. No speaker prefix: the "BUTCH" name
+    /// tab is part of the dialogue box art.
+    /// </summary>
+    private string ButchSays(int act, string act1, string act2, string act3)
     {
-        if (act <= 1) return "Marbles: \"Over in " + PenLabel + ": " + act1 + "\"";
-        if (act == 2) return "Marbles: \"" + PenLabel + ": " + act2 + "\"";
-        return "M#RBLES: \"" + PenLabel.ToUpperInvariant() + ". " + act3 + "\"";
+        if (act <= 1) return "Over in " + PenLabel + ": " + act1;
+        if (act == 2) return PenLabel + ": " + act2;
+        return PenLabel.ToUpperInvariant() + ". " + act3;
     }
 
     /// <summary>Paid option: shown even when unaffordable (marked), so the player sees what money would have bought.</summary>
@@ -1240,7 +1238,7 @@ public class PenCrises : MonoBehaviour
         if (kb == null || debugKeyFrame == Time.frameCount) return;
         debugKeyFrame = Time.frameCount; // only one PenCrises polls keys per frame
 
-        // Fallback chooser when no CrisisUI exists (works in builds too: a crisis must always be answerable).
+        // Fallback chooser when no crisis prompt exists (works in builds too: a crisis must always be answerable).
         if (openCrisis != null && !UiPresent && openCrisis.Info.Options != null)
         {
             Key[] digits = { Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4 };
@@ -1271,7 +1269,7 @@ public class PenCrises : MonoBehaviour
 
     private void OnGUI()
     {
-        // Fallback only: with a CrisisUI in the scene the real memo is used.
+        // Fallback only: with Butch's crisis prompt (LPCrisisPrompt) in the scene the real prompt is used.
         if (openCrisis == null || openCrisis.Owner != this || UiPresent) return;
 
         CrisisInfo info = openCrisis.Info;
@@ -1309,7 +1307,7 @@ public class PenCrises : MonoBehaviour
 
         public bool TryAddPig(LongPigData pig)
         {
-            if (pig == null || pigs.Contains(pig) || pigs.Count >= Mathf.CeilToInt(Capacity * 1.5f)) return false;
+            if (pig == null || pigs.Contains(pig) || pigs.Count >= Mathf.CeilToInt(Capacity * GameConfig.Instance.PigEconomy.maxDensity)) return false;
             pigs.Add(pig);
             return true;
         }

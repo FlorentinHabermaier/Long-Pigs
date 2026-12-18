@@ -1,9 +1,23 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class Building : MonoBehaviour
 {
+    private static readonly List<Building> all = new List<Building>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics() => all.Clear();
+
+    /// <summary>Placed buildings of one type (prices that rise with the number owned).</summary>
+    public static int CountOf(BuildingData data)
+    {
+        int n = 0;
+        foreach (Building b in all) if (b != null && b.data == data) n++;
+        return n;
+    }
+
+    public BuildingData Data => data;
     public string Description => data.Description;
-    public int Cost => data.Cost;
 
     /// <summary>Money actually paid for this building (0 for the free starter buildings). Demolish refunds a share of it.</summary>
     public int PaidCost { get; private set; }
@@ -20,6 +34,9 @@ public class Building : MonoBehaviour
         this.data = data;
         model = Instantiate(data.Model, transform.position, Quaternion.identity, transform);
     }
+
+    private void OnEnable() => all.Add(this);
+    private void OnDisable() => all.Remove(this);
 
     public Vector3 GetUIAnchorPosition()
     {

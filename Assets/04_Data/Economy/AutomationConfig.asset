@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5b403f4e26bfa444db70dbd2094a1358, type: 3}
+  m_Name: AutomationConfig
+  m_EditorClassIdentifier: Assembly-CSharp::AutomationConfig
+  beltCost: 5
+  dockCost: 50
+  beltSpeed: 1.5
+  itemSpacing: 0.5
+  jamAfterSeconds: 8
+  blockedFlashAfterSeconds: 0.4
+  flowingStuckAfterSeconds: 10
+  penAutoShipInterval: 0.8
+  spotPriceFactor: 0.5
+  dockAutoShip: 1
+  dockAutoShipInterval: 0.5

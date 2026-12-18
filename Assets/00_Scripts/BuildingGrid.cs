@@ -8,6 +8,9 @@ public class BuildingGrid : MonoBehaviour
 
     private BuildingGridCell[,] grid;
 
+    /// <summary>Raised after cells were occupied (TrySetBuilding) or cleared (RemoveBuilding).</summary>
+    public event System.Action<BuildingGrid> OccupancyChanged;
+
     /// <summary>Grid size in cells (x).</summary>
     public int Width => width;
     /// <summary>Grid size in cells (z).</summary>
@@ -68,6 +71,7 @@ public class BuildingGrid : MonoBehaviour
             (int x, int y) = WorldToGridPosition(p);
             grid[x, y].SetBuilding(building);
         }
+        OccupancyChanged?.Invoke(this);
         return true;
     }
 
@@ -82,6 +86,7 @@ public class BuildingGrid : MonoBehaviour
         {
             cell.ClearIfOccupiedBy(building);
         }
+        OccupancyChanged?.Invoke(this);
     }
 
     public bool CanBuild(List<Vector3> allBuildingPositions)

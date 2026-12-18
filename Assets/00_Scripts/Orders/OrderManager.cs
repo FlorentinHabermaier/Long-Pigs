@@ -4,74 +4,25 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Generates and tracks purchase orders. There are always (up to) two order slots:
-/// when a slot frees up, a new offer arrives after a short, visible delay.
-/// Flow per order: Offered (decline window) -> (Decline | Accept | window ends = accepted) -> Accepted -> (Deliver until complete | Missed).
-/// One clock per order, running from arrival (rule 3). With no declines left, offers arrive accepted (rule 4).
+/// Generates and tracks purchase orders (UI 1.0, plan 2.7). Up to SlotCount (1..2) order slots: when a slot frees up,
+/// a new offer arrives after a short delay (unless OffersHeld).
+/// Flow per order: Offered (accept window) -> (Decline | Accept | window runs out = withdrawn/Expired) -> Accepted ->
+/// (TryShip when every line is ready | clock runs out = Missed, penalty).
+/// One clock per order, running from arrival. Orders have 1-2 product lines; farm stock is allocated to accepted
+/// orders every frame (most urgent first) and drives each line's "ready/needed". Shipping takes the whole order at once.
 /// Amounts scale with GameState.TargetMultiplier (the ratchet); pay per unit does not keep up.
-/// Talks to the rest of the game only via GameTypes.cs (Services.Resources, GameState, GameEvents).
 /// </summary>
 public class OrderManager : MonoBehaviour
 {
     public static OrderManager Instance { get; private set; }
 
-    [Serializable]
-    public class ProductSpec
-    {
-        public ResourceType product = ResourceType.Meat;
-        [Min(1)] public int baseAmount = 4;
-        [Min(1)] public int pricePerUnit = 25;
-        [Tooltip("Spawn weight in act 1 / 2 / 3. 0 = not ordered in that act.")]
-        public Vector3 actWeights = new Vector3(1f, 1f, 1f);
-    }
+    public const int MaxSlots = 2;
 
-    [Header("Slots & timing (seconds)")]
-    [SerializeField, Range(1, 4)] private int slotCount = 2;
-    [SerializeField] private float firstOrderDelay = 12f;
-    [Tooltip("Delay between the first and second order of a run, so the player learns one order before juggling two.")]
-    [SerializeField] private float initialStagger = 40f;
-    [Tooltip("Seconds until a freed slot gets its next offer (same after completion, decline and miss).")]
-    [SerializeField] private float refillDelay = 8f;
-    [Tooltip("Decline window: an offer not declined within this many seconds is accepted (rule 3). Its delivery clock runs from arrival either way.")]
-    [SerializeField] private float offerWindow = 25f;
-    [Tooltip("Time to deliver per act 1 / 2 / 3, counted from the order's arrival (rule 3).")]
-    [SerializeField] private Vector3 deadlinePerAct = new Vector3(180f, 165f, 115f); // FIX3: Act 3 110 -> 115 s so the worst two-plant pair (~99 s) keeps ~6 s slack instead of ~1 s (dearer 2nd plant compensates, GameBootstrap.PlantCostGrowthPerPlant). Older: Act 3 squeezes (ratchet). FE2: 100 -> 115; BAL1: 115 -> 110 with x3.8; BAL3: Act 2 150 -> 165 s (first-timers restock the whole farm at the start of Act 2; new units need ~2.5 min to market weight). SIMPB2 (x4.6, Fillet 9 s): every single Q3 order fits two belt-fed plants (largest Fillet 11 = 50 s); the extreme pair Fillet 11 + Sausage 32 needs ~99 s on two plants (split work) against 100-120 s, a typical pair (Fillet 10 + Sausage 28) ~90 s. A shorter deadline would break that, so the deadline stays
-    [Tooltip("Extra time for the first order of a run that has a deadline (the mandatory first order has none), so the player can learn the loop.")]
-    [SerializeField] private float firstOrderBonusTime = 90f;
-    [Tooltip("Decline window of the first timed offer (the opening screen is busy with greetings and the tutorial). " +
-             "The mandatory first contract itself has no timer at all.")]
-    [SerializeField] private float firstOfferWindow = 45f;
-    [Header("Mandatory first contract (predefined, no timer)")]
+    // Balance lives in GameConfig: OrderBalanceConfig (timing, generation, penalties), RunScheduleConfig (per-act deadline,
+    // pay factor, two-line chance), RunRulesConfig (slot count), ButcheryConfig (products, prices, act weights).
+    [Header("Mandatory first contract (text)")]
     [SerializeField] private string firstContractClient = "Sunny Acres Staff Canteen";
     [SerializeField] private string firstContractMemo = "Our own team gets the first taste. Make us proud!";
-    [SerializeField] private ResourceType firstContractProduct = ResourceType.Meat;
-    [SerializeField, Min(1)] private int firstContractAmount = 4;
-    [SerializeField, Min(5)] private int firstContractReward = 160;
-    [Tooltip("+/- fraction of random variation on amount and deadline.")]
-    [SerializeField, Range(0f, 0.5f)] private float variation = 0.15f;
-
-    [Header("Ratchet (rule 5: the one screw, announced in the act memo)")]
-    [Tooltip("Pay per unit is multiplied by this per act 1 / 2 / 3 (margin compression).")]
-    [SerializeField] private Vector3 payFactorPerAct = new Vector3(1f, 0.85f, 0.7f);
-    [Tooltip("Declines allowed per act 1 / 2 / 3 (rule 4). Refilled when a new act starts. With none left, offers arrive accepted.")]
-    [SerializeField] private Vector3 declineQuotaPerAct = new Vector3(3f, 2f, 0f);
-    [Tooltip("The first N offers of a run are always the simplest product (Fresh Cuts), so the loop is learnable.")]
-    [SerializeField, Min(0)] private int tutorialMeatOffers = 2;
-    [Tooltip("How many offers at the start of a run show the 'Paid on completion' stakes hint instead of a memo.")]
-    [SerializeField, Min(0)] private int stakesHintOffers = 2;
-    [Tooltip("Shown as strikes in the UI. The actual game over is handled by the run manager.")]
-    [SerializeField, Min(1)] private int strikeLimit = 3;
-
-    [Header("Products")]
-    [SerializeField] private List<ProductSpec> products = new List<ProductSpec>
-    {
-        // Per Meat used (plant recipes Mince 1->2, Sausage 2->3, Fillet 3->1): Meat $40, Mince $48, Sausage $51, Fillet $53.
-        // Processed goods always earn more per Meat, so the plant pays for itself. Values from sim_runtime.py.
-        new ProductSpec { product = ResourceType.Meat,    baseAmount = 4, pricePerUnit = 40,  actWeights = new Vector3(3f, 1f, 1f) },
-        new ProductSpec { product = ResourceType.Mince,   baseAmount = 6, pricePerUnit = 24,  actWeights = new Vector3(1f, 2f, 2f) },
-        new ProductSpec { product = ResourceType.Sausage, baseAmount = 6, pricePerUnit = 34,  actWeights = new Vector3(0f, 2f, 2f) },
-        new ProductSpec { product = ResourceType.Fillet,  baseAmount = 2, pricePerUnit = 160, actWeights = new Vector3(0f, 1f, 3f) },
-    };
 
     [Header("Debug (isolated testing)")]
     [SerializeField] private bool debugKeys = false;
@@ -82,9 +33,20 @@ public class OrderManager : MonoBehaviour
     [Tooltip("If Services.Resources is null, use a local stub inventory so orders can be tested alone.")]
     [SerializeField] private bool useStubResourcesIfMissing = true;
 
+    private int slotCount = 2;
+    private OrderBalanceConfig cfg;
+    private RunScheduleConfig schedule;
+    private ButcheryConfig butchery;
+
+    private OrderBalanceConfig Cfg => cfg != null ? cfg : (cfg = GameConfig.Instance.OrderBalance);
+    private RunScheduleConfig Schedule => schedule != null ? schedule : (schedule = GameConfig.Instance.RunSchedule);
+    private ButcheryConfig Butchery => butchery != null ? butchery : (butchery = GameConfig.Instance.Butchery);
+    private static readonly List<ProductDefinition> NoProducts = new List<ProductDefinition>();
+    private List<ProductDefinition> Products => Butchery.products ?? NoProducts;
+
     // ---- public read API -------------------------------------------------
 
-    /// <summary>Open orders (offered or accepted), at most slotCount.</summary>
+    /// <summary>Open orders (offered or accepted), at most SlotCount (+ the mandatory first contract from Act 2).</summary>
     public IReadOnlyList<Order> Orders => orders;
     public int SlotCount => slotCount;
     /// <summary>Seconds until the next offer arrives in a free slot (0 if none pending).</summary>
@@ -94,78 +56,98 @@ public class OrderManager : MonoBehaviour
     public float RefillIn(int index) => index >= 0 && index < pendingRefills.Count ? Mathf.Max(0f, pendingRefills[index]) : -1f;
     public int MissedCount { get; private set; }
     public int CompletedCount { get; private set; }
-    public int StrikeLimit => strikeLimit;
     public bool Running { get; private set; } = true;
     /// <summary>False once time is up or the run ended: no new offers will arrive.</summary>
     public bool AcceptingOrders => spawning;
-    /// <summary>Declines left in the current act; -1 = unlimited.</summary>
-    public int DeclinesRemaining => declinesLeft;
 
     /// <summary>
-    /// Meat still owed to ACCEPTED Fresh Cuts orders. Processing plants never consume it, so the Meat for a Fresh Cuts
-    /// order does not quietly turn into Mince. FE2: offers on the table no longer reserve (14-18 Meat sat idle for an
-    /// offer while a processed order missed).
+    /// While true no new offers arrive (refill countdowns keep running and fire at once when released).
+    /// The tutorial (M4 RunFlow / TutorialDirector) sets it. Open orders are not touched.
     /// </summary>
-    public int ReservedMeat
+    public bool OffersHeld
     {
-        get
+        get => offersHeld;
+        set
         {
-            int sum = 0;
-            foreach (var o in orders)
-                if (o.State == OrderState.Accepted && o.Product == ResourceType.Meat)
-                    sum += o.Remaining;
-            return sum;
+            if (offersHeld == value) return;
+            offersHeld = value;
+            Changed?.Invoke();
         }
     }
 
+    /// <summary>Order slots 1..2. Shrinking never removes an open order, it only stops refills. Tutorial = 1, afterwards 2.</summary>
+    public void SetSlotCount(int n)
+    {
+        n = Mathf.Clamp(n, 1, MaxSlots);
+        if (n == slotCount) return;
+        slotCount = n;
+        // Drop refill countdowns that no longer have a free slot (latest first); growing is handled by the Tick safety net.
+        pendingRefills.Sort();
+        while (pendingRefills.Count > 0 && SlotsUsed + pendingRefills.Count > slotCount)
+            pendingRefills.RemoveAt(pendingRefills.Count - 1);
+        while (spawning && SlotsUsed + pendingRefills.Count < slotCount)
+            pendingRefills.Add(pendingRefills.Count == 0 ? Cfg.refillDelay : pendingRefills[pendingRefills.Count - 1] + Cfg.initialStagger * 0.5f);
+        pendingRefills.Sort();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Fresh Cut allocated to / owed by ACCEPTED orders (processing must not eat it).</summary>
+    public int ReservedMeat => OpenDemand(ResourceType.Meat, false);
+
     /// <summary>
-    /// Rule 6: in Q1 Corporate only orders what the farm can make (Fresh Cuts, processed goods once a plant exists);
-    /// from Q2 on it orders every product, plant or not.
+    /// In Act 1 Corporate only orders what the farm can make (Fresh Cut, processed goods once a Butchery exists);
+    /// from Act 2 on it orders every product.
     /// </summary>
     public static bool HasProducer(ResourceType product) =>
         product == ResourceType.Meat || ProcessingPlant.AnyExists || GameState.Act >= 2;
 
     /// <summary>Base deadline (seconds) of an order in the given act (before variation and bonuses).</summary>
-    public float BaseDeadline(int act) => ActValue(deadlinePerAct, Mathf.Clamp(act, 1, 3));
-    /// <summary>Declines allowed in the given act (rule 4).</summary>
-    public int DeclineQuota(int act) => QuotaFor(act);
-    /// <summary>Pay-per-unit factor of the given act (rule 5).</summary>
-    public float PayFactor(int act) => ActValue(payFactorPerAct, Mathf.Clamp(act, 1, 3));
-    /// <summary>Decline window of a regular offer in seconds (rule 3).</summary>
-    public float DeclineWindow => offerWindow;
-    /// <summary>Client of the mandatory first contract (rule 8).</summary>
+    public float BaseDeadline(int act) => Schedule.Act(act)?.orderDeadlineSeconds ?? 180f;
+    /// <summary>Pay-per-unit factor of the given act.</summary>
+    public float PayFactor(int act) => Schedule.Act(act)?.orderPayFactor ?? 1f;
+    /// <summary>Chance of a second product line in the given act.</summary>
+    private float TwoLineChance(int act) => Schedule.Act(act)?.twoLineChance ?? 0f;
+    /// <summary>Accept window of a regular offer in seconds.</summary>
+    public float AcceptWindow => Cfg.offerWindow;
+    /// <summary>Client of the mandatory first contract.</summary>
     public string FirstContractClient => firstContractClient;
-    /// <summary>Share of the order price a surplus unit earns at a Shipping Dock (rule 7).</summary>
-    public float SpotShare => spotPriceFactor;
+    /// <summary>Share of the order price a surplus unit earns at a Dispatchery.</summary>
+    public float SpotShare => GameConfig.Instance.Automation.spotPriceFactor;
 
-    /// <summary>True for products that need a Processing Plant (everything except Fresh Cuts).</summary>
-    public static bool IsProcessed(ResourceType product) =>
-        product == ResourceType.Mince || product == ResourceType.Sausage || product == ResourceType.Fillet;
+    /// <summary>True for products that need a Butchery (everything except Fresh Cut).</summary>
+    public static bool IsProcessed(ResourceType product) => GameConfig.Instance.Butchery.IsProcessed(product);
 
-    /// <summary>True if a Decline click on this offer would go through right now.</summary>
+    /// <summary>True if a Decline click on this offer would go through right now (any non-mandatory offer).</summary>
     public bool DeclineAllowed(Order order) =>
-        order != null && order.State == OrderState.Offered && !order.Mandatory && declinesLeft != 0;
+        order != null && order.State == OrderState.Offered && !order.Mandatory;
 
-    /// <summary>Any list / state change (new, accepted, declined, completed, missed, partial delivery).</summary>
+    /// <summary>Accepted and every line has its full amount allocated from stock.</summary>
+    public bool CanShip(Order o) => o != null && o.State == OrderState.Accepted && orders.Contains(o) && o.AllLinesReady;
+
+    /// <summary>Penalty this order would cost if it is missed (OrderBalanceConfig.Penalty; mandatory orders cost nothing).</summary>
+    public int PenaltyFor(Order o) => o == null || o.Mandatory ? 0 : Cfg.Penalty(o.Reward);
+
+    /// <summary>Any list / state change (new, accepted, declined, expired, shipped, missed, slot count, hold).</summary>
     public event Action Changed;
+    /// <summary>Some line's Ready value changed (stock moved). Cheap per-frame UI may ignore it and poll instead.</summary>
+    public event Action ReadinessChanged;
     /// <summary>Single-order feedback hooks for UI / audio.</summary>
-    public event Action<Order> OrderArrived, OrderAccepted, OrderDeclined, OrderDelivered, OrderFulfilled, OrderFailed;
-    /// <summary>Player clicked Decline but declining is not possible (tier / quota).</summary>
-    public event Action<Order> DeclineRefused;
-    /// <summary>Short status line for a toast (e.g. "Order fulfilled. +$240").</summary>
-    public event Action<string, bool> Notice; // message, isBad
+    public event Action<Order> OrderArrived, OrderAccepted, OrderDeclined, OrderFulfilled, OrderFailed;
+    /// <summary>An offer was withdrawn because its accept window ran out (also LPGameEvents.OrderExpired).</summary>
+    public event Action<Order> OrderExpired;
 
     // ---- internals --------------------------------------------------------
 
     private readonly List<Order> orders = new List<Order>();
     private readonly List<float> pendingRefills = new List<float>(); // countdowns, one per free slot
+    private readonly List<Order> allocScratch = new List<Order>(4);
+    private readonly int[] stockScratch = new int[16];
     private int nextId = 1;
     private bool firstOrderGiven;
-    private bool firstTimedGiven;   // F08: the first offer WITH a deadline gets the learning help (bonus time, long window)
-    private int timedOffersSpawned; // F08: stakes hint goes to the first timed offers (the mandatory one has no deadline)
+    private bool firstTimedGiven;   // the first offer WITH a deadline gets the learning help (bonus time, long window)
     private bool spawning = true;   // false once time is up (act 4) or the run ended
+    private bool offersHeld;
     private StubResources stub;
-    private int declinesLeft = -1;      // -1 = unlimited
     private int offersSpawned;
 
     private static readonly string[][] ClientsPerAct =
@@ -190,6 +172,10 @@ public class OrderManager : MonoBehaviour
             return;
         }
         Instance = this;
+        cfg = GameConfig.Instance.OrderBalance;
+        schedule = GameConfig.Instance.RunSchedule;
+        butchery = GameConfig.Instance.Butchery;
+        slotCount = Mathf.Clamp(GameConfig.Instance.RunRules.runOrderSlots, 1, MaxSlots);
     }
 
     private void OnEnable()
@@ -213,38 +199,32 @@ public class OrderManager : MonoBehaviour
 
     private void Start()
     {
-        // Fill both slots, staggered so the player reads one order at a time.
+        slotCount = Mathf.Clamp(slotCount, 1, MaxSlots);
+        // Fill the slots, staggered so the player reads one order at a time.
         for (int i = 0; i < slotCount; i++)
-            pendingRefills.Add(firstOrderDelay + i * initialStagger);
-        declinesLeft = QuotaFor(GameState.Act);
-    }
-
-    private int QuotaFor(int act)
-    {
-        float q = ActValue(declineQuotaPerAct, Mathf.Clamp(act, 1, 3));
-        return q < 0f ? -1 : Mathf.RoundToInt(q);
+            pendingRefills.Add(Cfg.firstOrderDelay + i * Cfg.initialStagger);
     }
 
     private void Update()
     {
         if (debugKeys && (Application.isEditor || Debug.isDebugBuild)) HandleDebugKeys();
-        if (!Running) return;
-        Tick(Time.deltaTime);
+        if (Running && (!Cfg.waitForRunStart || LPGameFlow.RunStarted)) Tick(Time.deltaTime);
+        Allocate();
     }
 
     private void Tick(float dt)
     {
         bool changed = false;
 
-        // Safety net: every free slot always has a visible refill countdown.
+        // Safety net: every free slot always has a refill countdown.
         while (spawning && SlotsUsed + pendingRefills.Count < slotCount)
-            pendingRefills.Add(refillDelay);
+            pendingRefills.Add(Cfg.refillDelay);
 
-        // Refill free slots.
+        // Refill free slots (countdowns keep running while OffersHeld; they fire once released).
         for (int i = pendingRefills.Count - 1; i >= 0; i--)
         {
             pendingRefills[i] -= dt;
-            if (pendingRefills[i] <= 0f && SlotsUsed < slotCount)
+            if (pendingRefills[i] <= 0f && !offersHeld && spawning && SlotsUsed < slotCount)
             {
                 pendingRefills.RemoveAt(i);
                 SpawnOffer();
@@ -253,30 +233,26 @@ public class OrderManager : MonoBehaviour
         }
         pendingRefills.Sort();
 
-        // Rule 3: one clock per order, running from arrival (offered and accepted alike). The decline window runs
-        // beside it; when it ends, the order is the player's. Iterate backwards: closed orders are removed.
+        // One clock per order, running from arrival (offered and accepted alike). Iterate backwards: closed orders are removed.
         for (int i = orders.Count - 1; i >= 0; i--)
         {
             Order o = orders[i];
             // The predefined first contract has no timer at all: it never runs out and is never closed by Corporate.
-            // From Act 2 on it no longer takes an order slot (SlotsUsed), so leaving it open cannot slow down the ratchet.
             if (o.Mandatory) continue;
-            if (o.State != OrderState.Offered && o.State != OrderState.Accepted) continue;
+            if (!o.IsOpen) continue;
             o.TimeLeft -= dt;
             if (o.State == OrderState.Offered)
             {
                 o.OfferTimeLeft -= dt;
-                if (o.OfferTimeLeft <= 0f)
+                if (o.OfferTimeLeft <= 0f || o.TimeLeft <= 0f)
                 {
-                    Accept(o);
-                    RaiseNotice($"Not declined in time: \"{o.Client}\" is yours. {Order.FormatTime(o.TimeLeft)} left.", true);
+                    Expire(o);
                     changed = true;
                 }
+                continue;
             }
-            // An offer cannot run out inside its window (shortest deadline ~100 s > 45 s window); the guard keeps it safe.
             if (o.TimeLeft <= 0f)
             {
-                if (o.State == OrderState.Offered) Accept(o);
                 Miss(o);
                 changed = true;
             }
@@ -285,170 +261,186 @@ public class OrderManager : MonoBehaviour
         if (changed) Changed?.Invoke();
     }
 
+    // ---- allocation ("ready/needed") -------------------------------------------
+
+    /// <summary>
+    /// Copies the stock of the four products and hands it to ACCEPTED orders, least time left first:
+    /// line.Ready = min(line.Amount, stock left). Offers get no allocation.
+    /// </summary>
+    private void Allocate()
+    {
+        IResources res = Res;
+        for (int i = 0; i < LPNames.Products.Length; i++)
+        {
+            ResourceType p = LPNames.Products[i];
+            stockScratch[(int)p] = res != null ? Mathf.Max(0, res.Get(p)) : 0;
+        }
+
+        allocScratch.Clear();
+        bool dirty = false;
+        foreach (var o in orders)
+        {
+            if (o.State == OrderState.Accepted) { allocScratch.Add(o); continue; }
+            foreach (var l in o.Lines)
+                if (l.Ready != 0) { l.Ready = 0; dirty = true; }
+        }
+        if (allocScratch.Count > 1) allocScratch.Sort((a, b) => a.TimeLeft.CompareTo(b.TimeLeft));
+
+        foreach (var o in allocScratch)
+        {
+            foreach (var l in o.Lines)
+            {
+                int idx = (int)l.Product;
+                int have = idx >= 0 && idx < stockScratch.Length ? stockScratch[idx] : 0;
+                int ready = Mathf.Min(l.Amount, have);
+                if (idx >= 0 && idx < stockScratch.Length) stockScratch[idx] = have - ready;
+                if (l.Ready != ready) { l.Ready = ready; dirty = true; }
+            }
+        }
+        allocScratch.Clear();
+        if (dirty) ReadinessChanged?.Invoke();
+    }
+
     // ---- player actions ----------------------------------------------------
 
-    /// <summary>Takes the order on. The clock already runs since arrival, so accepting changes no time - it only
-    /// lets docks and plants work for the order at once.</summary>
+    /// <summary>Takes the offer on. The clock already runs since arrival; accepting allocates stock to it.</summary>
     public bool Accept(Order order)
     {
         if (order == null || order.State != OrderState.Offered) return false;
         order.State = OrderState.Accepted;
+        order.OfferTimeLeft = 0f;
         if (order.Mandatory) order.TimeLeft = Order.NoDeadline;
         OrderAccepted?.Invoke(order);
+        Allocate();
         Changed?.Invoke();
         return true;
     }
 
+    /// <summary>Declines an offer (always allowed, except the mandatory first contract).</summary>
     public bool Decline(Order order)
     {
-        if (order == null || order.State != OrderState.Offered) return false;
-        if (order.Mandatory)
-        {
-            RaiseNotice("Your first contract cannot be declined.", true);
-            DeclineRefused?.Invoke(order);
-            return false;
-        }
-        if (declinesLeft == 0)
-        {
-            RaiseNotice("No declines left this quarter.", true);
-            DeclineRefused?.Invoke(order);
-            return false;
-        }
-        if (declinesLeft > 0) declinesLeft--;
+        if (!DeclineAllowed(order)) return false;
         CloseOrder(order, OrderState.Declined);
         OrderDeclined?.Invoke(order);
-        if (declinesLeft == 0) AcceptOpenOffers();
-        RaiseNotice(declinesLeft == 0 ? "Declined. No declines left this quarter." : $"Declined. Declines left this quarter: {declinesLeft}.", false);
         Changed?.Invoke();
         return true;
     }
 
-    /// <summary>How many units of this order's product are in stock right now.</summary>
+    /// <summary>
+    /// Ships an accepted order whose lines are all ready: takes the goods from stock, pays the reward, closes it.
+    /// Returns false (nothing happens) when it cannot ship; the board then shows "MISSING: ...".
+    /// </summary>
+    public bool TryShip(Order o)
+    {
+        if (!ShipInternal(o)) return false;
+        LPUI.Banner(LPNames.MoneyDelta(o.Reward) + " SHIPPED", LPBannerKind.Good);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Ships every order that can ship right now (most urgent first). Returns how many shipped. (V key)</summary>
+    public int ShipAllReady()
+    {
+        Allocate();
+        allocScratch.Clear();
+        foreach (var o in orders) if (CanShip(o)) allocScratch.Add(o);
+        if (allocScratch.Count == 0) return 0;
+        var batch = new List<Order>(allocScratch);
+        allocScratch.Clear();
+        batch.Sort((a, b) => a.TimeLeft.CompareTo(b.TimeLeft));
+
+        int shipped = 0, total = 0;
+        foreach (var o in batch)
+        {
+            if (!ShipInternal(o)) continue;
+            shipped++;
+            total += o.Reward;
+        }
+        if (shipped > 0)
+        {
+            LPUI.Banner(LPNames.MoneyDelta(total) + (shipped > 1 ? $" SHIPPED ({shipped} ORDERS)" : " SHIPPED"), LPBannerKind.Good);
+            Changed?.Invoke();
+        }
+        return shipped;
+    }
+
+    private bool ShipInternal(Order o)
+    {
+        if (!Running) return false;
+        Allocate();
+        if (!CanShip(o)) return false;
+        IResources res = Res;
+        if (res == null) return false;
+
+        // Take every line; if one fails (stock moved this frame), give back what was taken.
+        for (int i = 0; i < o.Lines.Count; i++)
+        {
+            OrderLine l = o.Lines[i];
+            if (res.TrySpend(l.Product, l.Amount)) continue;
+            for (int j = 0; j < i; j++) res.Add(o.Lines[j].Product, o.Lines[j].Amount);
+            Allocate();
+            return false;
+        }
+
+        res.Add(ResourceType.Money, o.Reward);
+        CompletedCount++;
+        CloseOrder(o, OrderState.Completed);
+        OrderFulfilled?.Invoke(o);
+        GameEvents.OrderCompleted?.Invoke();
+        LPGameEvents.RaiseOrderShipped(o, o.Reward);
+        Allocate();
+        return true;
+    }
+
+    /// <summary>How many units of this product are in stock right now.</summary>
     public int Stock(ResourceType product)
     {
         IResources res = Res;
         return res != null ? res.Get(product) : 0;
     }
 
-    /// <summary>Units a Deliver click would hand over right now.</summary>
-    public int Deliverable(Order order)
-    {
-        if (order == null || order.State != OrderState.Accepted) return 0;
-        return Mathf.Min(order.Remaining, Stock(order.Product));
-    }
+    // ---- automation queries (Dispatchery, Butchery) -----------------
 
-    /// <summary>
-    /// Delivers as many units as are in stock (partial delivery allowed).
-    /// Reward is paid when the order is complete. Returns units delivered.
-    /// </summary>
-    public int TryDeliver(Order order)
-    {
-        IResources res = Res;
-        int units = Deliverable(order);
-        if (res == null || units <= 0)
-        {
-            if (order != null && order.State == OrderState.Accepted)
-                RaiseNotice($"No {Order.ProductName(order.Product)} in stock.", true);
-            return 0;
-        }
-        if (!res.TrySpend(order.Product, units)) return 0;
-        ApplyDelivery(order, units, null);
-        return units;
-    }
-
-    /// <summary>
-    /// Delivers goods that are NOT in farm stock (e.g. crates in a Shipping Dock's loading bay) to an accepted order.
-    /// Hands over at most the order's remaining amount; returns the units taken (the caller removes them from its
-    /// own store). Completion pays the reward exactly like a Deliver click.
-    /// </summary>
-    public int DeliverFrom(Order order, int available, string source = null)
-    {
-        if (order == null || order.State != OrderState.Accepted || !Running) return 0;
-        int units = Mathf.Min(order.Remaining, Mathf.Max(0, available));
-        if (units <= 0) return 0;
-        ApplyDelivery(order, units, source);
-        return units;
-    }
-
-    private void ApplyDelivery(Order order, int units, string source)
-    {
-        IResources res = Res;
-        order.Delivered += units;
-        OrderDelivered?.Invoke(order);
-
-        if (order.Remaining <= 0)
-        {
-            if (res != null) res.Add(ResourceType.Money, order.Reward);
-            CompletedCount++;
-            CloseOrder(order, OrderState.Completed);
-            OrderFulfilled?.Invoke(order);
-            RaiseNotice($"Order fulfilled. +${order.Reward}", false);
-            GameEvents.OrderCompleted?.Invoke();
-        }
-        else if (string.IsNullOrEmpty(source))
-        {
-            // Automated partial deliveries (dock crates) show in the world instead of flooding the toast line.
-            RaiseNotice($"Delivered {units} {Order.ProductName(order.Product)}. {order.Remaining} to go.", false);
-        }
-
-        Changed?.Invoke();
-    }
-
-    // ---- automation queries (Shipping Dock, Processing Plant "follow open orders") -----------------
-
-    /// <summary>The accepted order of this product with units still owed and the least time left, or null.</summary>
+    /// <summary>The accepted order with a line of this product that still lacks stock and the least time left, or null.</summary>
     public Order EarliestOpenOrder(ResourceType product)
     {
         Order best = null;
         foreach (var o in orders)
         {
-            if (o.State != OrderState.Accepted || o.Product != product || o.Remaining <= 0) continue;
+            if (!o.Wants(product)) continue;
             if (best == null || o.TimeLeft < best.TimeLeft) best = o;
         }
         return best;
     }
 
-    /// <summary>True when an accepted (or, with <paramref name="includeOffered"/>, offered) order still wants this product.</summary>
-    public bool HasOpenOrderFor(ResourceType product, bool includeOffered)
-    {
-        foreach (var o in orders)
-        {
-            if (o.Product != product || o.Remaining <= 0) continue;
-            if (o.State == OrderState.Accepted || (includeOffered && o.State == OrderState.Offered)) return true;
-        }
-        return false;
-    }
+    /// <summary>True when an accepted (or, with <paramref name="includeOffered"/>, offered) order has a line of this product.</summary>
+    public bool HasOpenOrderFor(ResourceType product, bool includeOffered) => OpenDemand(product, includeOffered) > 0;
 
-    /// <summary>Units still owed to accepted orders of this product (offered ones too if asked).</summary>
+    /// <summary>Units of this product asked for by accepted orders (offered ones too if asked), summed over all lines.</summary>
     public int OpenDemand(ResourceType product, bool includeOffered)
     {
         int sum = 0;
         foreach (var o in orders)
         {
-            if (o.Product != product) continue;
-            if (o.State == OrderState.Accepted || (includeOffered && o.State == OrderState.Offered)) sum += o.Remaining;
+            if (o.State == OrderState.Accepted || (includeOffered && o.State == OrderState.Offered))
+                sum += o.AmountOf(product);
         }
         return sum;
     }
 
-    [Header("Spot market (Shipping Dock surplus)")]
-    [Tooltip("Surplus sold at the dock earns this share of the act's order price per unit.")]
-    [SerializeField, Range(0f, 1f)] private float spotPriceFactor = AutomationBalance.SpotPriceFactor;
-
-    /// <summary>What one surplus unit earns at a Shipping Dock right now (order price x pay factor of the act x spot share).</summary>
+    /// <summary>What one surplus unit earns at a Dispatchery right now (order price x pay factor of the act x spot share).</summary>
     public int SpotPricePerUnit(ResourceType product)
     {
-        ProductSpec spec = FindSpec(product);
+        ProductDefinition spec = FindSpec(product);
         if (spec == null) return 0;
-        float pay = ActValue(payFactorPerAct, Mathf.Clamp(GameState.Act, 1, 3));
-        return Mathf.Max(1, Mathf.FloorToInt(spec.pricePerUnit * pay * spotPriceFactor));
+        return Mathf.Max(1, Mathf.FloorToInt(spec.orderPricePerUnit * PayFactor(GameState.Act) * SpotShare));
     }
 
-    /// <summary>Order price per unit before the act's pay factor (UI: "spot $x of $y").</summary>
+    /// <summary>Order price per unit before the act's pay factor.</summary>
     public int BasePricePerUnit(ResourceType product)
     {
-        ProductSpec spec = FindSpec(product);
-        return spec != null ? spec.pricePerUnit : 0;
+        ProductDefinition spec = FindSpec(product);
+        return spec != null ? spec.orderPricePerUnit : 0;
     }
 
     // ---- generation ----------------------------------------------------------
@@ -456,127 +448,146 @@ public class OrderManager : MonoBehaviour
     private void SpawnOffer()
     {
         if (!spawning) return;
-        int act = Mathf.Clamp(GameState.Act, 1, 3);
+        OrderBalanceConfig c = Cfg;
+        int act = Schedule.ClampAct(GameState.Act);
         bool first = !firstOrderGiven;
-        bool firstTimed = !first && !firstTimedGiven;   // F08: the first order that can actually be missed
-        // The first offers of a run are always the simplest product, so the loop is learnable.
-        bool tutorial = offersSpawned < tutorialMeatOffers;
-        ProductSpec spec = tutorial ? (FindSpec(ResourceType.Meat) ?? PickProduct(act)) : PickProduct(act);
-        if (spec == null) return;
+        bool firstTimed = !first && !firstTimedGiven;   // the first order that can actually be missed
+        bool learnMeat = offersSpawned < c.tutorialMeatOffers;
         firstOrderGiven = true;
         if (!first) firstTimedGiven = true;
-
-        float mult = Mathf.Max(0.1f, GameState.TargetMultiplier);
-        float vary = 1f + UnityEngine.Random.Range(-variation, variation);
-
-        int amount = Mathf.Max(1, Mathf.CeilToInt(spec.baseAmount * mult * vary));
-        if (first) amount = Mathf.Max(1, Mathf.Min(amount, spec.baseAmount)); // never scale the tutorial order
-
-        float payFactor = ActValue(payFactorPerAct, act);
-        int reward = Mathf.Max(5, Mathf.RoundToInt(amount * spec.pricePerUnit * payFactor / 5f) * 5);
-        // F08: the stakes line ("miss the deadline = strike") only makes sense on orders that have a deadline.
-        bool stakesHint = !first && timedOffersSpawned < stakesHintOffers;
-        if (!first) timedOffersSpawned++;
         offersSpawned++;
 
-        float deadline = ActValue(deadlinePerAct, act) * (1f + UnityEngine.Random.Range(-variation, variation) * 0.5f);
-        if (firstTimed) deadline += firstOrderBonusTime;
-        deadline = Mathf.Round(deadline / 5f) * 5f;
-
-        string[] clients = ClientsPerAct[act - 1];
-        string[] memos = MemosPerAct[act - 1];
-        // Rule 3: the decline window (longer for the first timed offer, a learning aid). Rule 4: with no declines left
-        // the order arrives already accepted - there is nothing to answer.
-        float window = firstTimed ? Mathf.Max(offerWindow, firstOfferWindow) : offerWindow;
-        bool arrivesAccepted = !first && declinesLeft == 0;
+        var order = new Order { Id = nextId++ };
 
         if (first)
         {
             // Predefined first contract: always the same client, product, amount and pay, no timer, no decline.
-            spec = FindSpec(firstContractProduct) ?? spec;
-            amount = firstContractAmount;
-            reward = firstContractReward;
+            order.Client = firstContractClient;
+            order.Memo = firstContractMemo;
+            order.Lines.Add(new OrderLine { Product = c.firstContractProduct, Amount = c.firstContractAmount });
+            order.Reward = c.firstContractReward;
+            order.Deadline = Order.NoDeadline;
+            order.TimeLeft = Order.NoDeadline;
+            order.OfferWindow = 0f;
+            order.OfferTimeLeft = 0f;
+            order.Mandatory = true;
+        }
+        else
+        {
+            float mult = Mathf.Max(c.minTargetMultiplier, GameState.TargetMultiplier);
+            int wantLines = learnMeat ? 1 : (UnityEngine.Random.value < TwoLineChance(act) ? 2 : 1);
+
+            ProductDefinition firstSpec = learnMeat ? (FindSpec(ResourceType.Meat) ?? PickProduct(act, null)) : PickProduct(act, null);
+            if (firstSpec == null) return;
+            var picked = new List<ProductDefinition>(2) { firstSpec };
+            if (wantLines >= 2)
+            {
+                ProductDefinition second = PickProduct(act, picked);
+                if (second != null) picked.Add(second);
+            }
+
+            float value = 0f;
+            foreach (var spec in picked)
+            {
+                float vary = 1f + UnityEngine.Random.Range(-c.variation, c.variation);
+                int amount = Mathf.Max(1, Mathf.CeilToInt(spec.orderBaseAmount * mult * vary));
+                order.Lines.Add(new OrderLine { Product = spec.resource, Amount = amount });
+                value += amount * spec.orderPricePerUnit;
+            }
+            order.Reward = c.Reward(value * PayFactor(act));
+
+            float deadline = BaseDeadline(act) * (1f + UnityEngine.Random.Range(-c.variation, c.variation) * c.deadlineVariationScale);
+            if (order.Lines.Count >= 2) deadline *= 1f + c.twoLineDeadlineBonus;
+            if (firstTimed) deadline += c.firstOrderBonusTime;
+            deadline = DataUtil.RoundToStep(deadline, c.deadlineRoundTo);
+
+            float window = firstTimed ? Mathf.Max(c.offerWindow, c.firstOfferWindow) : c.offerWindow;
+            window = Mathf.Min(window, deadline);
+
+            string[] clients = ClientsPerAct[Mathf.Min(act, ClientsPerAct.Length) - 1];
+            string[] memos = MemosPerAct[Mathf.Min(act, MemosPerAct.Length) - 1];
+            order.Client = clients[UnityEngine.Random.Range(0, clients.Length)];
+            order.Memo = memos[UnityEngine.Random.Range(0, memos.Length)];
+            order.Deadline = deadline;
+            order.TimeLeft = deadline;          // the clock starts on arrival
+            order.OfferWindow = window;
+            order.OfferTimeLeft = window;
         }
 
-        var order = new Order
-        {
-            Id = nextId++,
-            Client = first ? firstContractClient : clients[UnityEngine.Random.Range(0, clients.Length)],
-            Memo = first ? firstContractMemo : memos[UnityEngine.Random.Range(0, memos.Length)],
-            Product = spec.product,
-            Amount = amount,
-            Reward = reward,
-            Deadline = first ? Order.NoDeadline : deadline,
-            TimeLeft = first ? Order.NoDeadline : deadline,   // rule 3: the clock starts on arrival
-            OfferWindow = first || arrivesAccepted ? 0f : window,
-            OfferTimeLeft = first || arrivesAccepted ? 0f : window,
-            ShowStakesHint = stakesHint,
-            Mandatory = first,
-            State = arrivesAccepted ? OrderState.Accepted : OrderState.Offered,
-        };
-
+        order.State = OrderState.Offered;
         orders.Add(order);
         OrderArrived?.Invoke(order);
         GameEvents.OrderReceived?.Invoke();
-        if (arrivesAccepted)
-        {
-            OrderAccepted?.Invoke(order);
-            RaiseNotice($"New order: {order.Client}. No declines left, it is yours.", true);
-        }
     }
 
-    private ProductSpec PickProduct(int act)
+    /// <summary>Weighted pick among products the farm can make; avoids products already on the board / in <paramref name="exclude"/>.</summary>
+    private ProductDefinition PickProduct(int act, List<ProductDefinition> exclude)
     {
-        // Prefer a product not already on the board so the two slots ask for different things.
-        float total = 0f;
         for (int pass = 0; pass < 2; pass++)
         {
-            total = 0f;
-            foreach (var p in products)
-                total += Weight(p, act, pass == 0);
-            if (total > 0f)
+            bool avoidBoard = pass == 0;
+            float total = 0f;
+            foreach (var p in Products) total += Weight(p, act, avoidBoard, exclude);
+            if (total <= 0f) continue;
+            float r = UnityEngine.Random.value * total;
+            ProductDefinition last = null;
+            foreach (var p in Products)
             {
-                float r = UnityEngine.Random.value * total;
-                foreach (var p in products)
-                {
-                    r -= Weight(p, act, pass == 0);
-                    if (r <= 0f) return p;
-                }
-                return products[products.Count - 1];
+                float w = Weight(p, act, avoidBoard, exclude);
+                if (w <= 0f) continue;
+                last = p;
+                r -= w;
+                if (r <= 0f) return p;
             }
+            return last;
         }
-        return FindSpec(ResourceType.Meat) ?? (products.Count > 0 ? products[0] : null);
+        if (exclude != null) return null;   // no distinct second product available: the order keeps one line
+        return FindSpec(ResourceType.Meat) ?? (Products.Count > 0 ? Products[0] : null);
     }
 
-    private float Weight(ProductSpec p, int act, bool avoidDuplicates)
+    private float Weight(ProductDefinition p, int act, bool avoidBoard, List<ProductDefinition> exclude)
     {
-        float w = Mathf.Max(0f, ActValue(p.actWeights, act));
-        // Never order what the farm cannot make yet (no plant -> only Fresh Cuts).
-        if (!HasProducer(p.product)) return 0f;
-        if (avoidDuplicates)
+        if (p == null) return 0f;
+        if (exclude != null && exclude.Contains(p)) return 0f;
+        // Never order what the farm cannot make yet (Act 1 without a Butchery -> only Fresh Cut).
+        if (!HasProducer(p.resource)) return 0f;
+        float w = Mathf.Max(0f, p.OrderWeight(act));
+        if (avoidBoard)
             foreach (var o in orders)
-                if (o.Product == p.product) return 0f;
+                if (o.LineFor(p.resource) != null) return 0f;
         return w;
     }
 
-    private ProductSpec FindSpec(ResourceType type)
-    {
-        foreach (var p in products) if (p.product == type) return p;
-        return null;
-    }
-
-    private static float ActValue(Vector3 v, int act) => act <= 1 ? v.x : act == 2 ? v.y : v.z;
+    private ProductDefinition FindSpec(ResourceType type) => Butchery.Get(type);
 
     // ---- closing ----------------------------------------------------------------
 
+    /// <summary>Accept window ran out: the offer is withdrawn (no penalty).</summary>
+    private void Expire(Order o)
+    {
+        o.Expired = true;
+        CloseOrder(o, OrderState.Declined);
+        OrderExpired?.Invoke(o);
+        LPGameEvents.RaiseOrderExpired(o);
+    }
+
+    /// <summary>Accepted order ran out of time: counted, penalty taken (never below $0), banner.</summary>
     private void Miss(Order o)
     {
         MissedCount++;
+        int penalty = PenaltyFor(o);
+        IResources res = Res;
+        if (res != null && penalty > 0)
+        {
+            penalty = Mathf.Min(penalty, Mathf.Max(0, res.Get(ResourceType.Money)));
+            if (penalty > 0) res.Add(ResourceType.Money, -penalty);
+        }
+        else penalty = 0;
+        o.PenaltyPaid = penalty;
         CloseOrder(o, OrderState.Missed);
         OrderFailed?.Invoke(o);
-        string lost = o.Delivered > 0 ? $" {o.Delivered} units written off." : "";
-        RaiseNotice($"Contract breach: {o.Client}.{lost} Strike {MissedCount}/{strikeLimit}.", true);
         GameEvents.OrderMissed?.Invoke();
+        LPUI.Banner(penalty > 0 ? "ORDER MISSED " + LPNames.MoneyDelta(-penalty) : "ORDER MISSED", LPBannerKind.Bad);
     }
 
     /// <summary>Order slots in use. The mandatory first contract counts only in Act 1 (it never expires, so it must not
@@ -594,18 +605,14 @@ public class OrderManager : MonoBehaviour
     private void CloseOrder(Order o, OrderState state)
     {
         o.State = state;
+        foreach (var l in o.Lines) if (state != OrderState.Completed) l.Ready = 0;
         orders.Remove(o);
         if (spawning && SlotsUsed + pendingRefills.Count < slotCount)
         {
-            pendingRefills.Add(refillDelay);
+            pendingRefills.Add(Cfg.refillDelay);
             pendingRefills.Sort();
         }
     }
-
-    private void RaiseNotice(string msg, bool bad) => Notice?.Invoke(msg, bad);
-
-    /// <summary>Lets other Corporate systems (levies, mandates) use the order board's toast line.</summary>
-    public void PostNotice(string msg, bool bad) => RaiseNotice(msg, bad);
 
     // ---- game events --------------------------------------------------------------
 
@@ -623,41 +630,9 @@ public class OrderManager : MonoBehaviour
             Changed?.Invoke();
             return;
         }
-        declinesLeft = QuotaFor(act);
-        // Rule 5: one notice with the same numbers as the act memo. The first contract stays open until delivered;
-        // from Act 2 it simply stops taking a slot (SlotsUsed).
-        if (act >= 2) RaiseNotice($"Q{act} targets in effect: {RatchetSummary(act, GameState.TargetMultiplier)}.", true);
-        // Rule 4: with no declines left, offers still on the table are the player's.
-        if (declinesLeft == 0) AcceptOpenOffers();
+        // No notice here: M4 announces new targets (banner "TARGETS RAISED" + Butch line). From Act 2 the mandatory
+        // first contract simply stops taking a slot (SlotsUsed).
         Changed?.Invoke();
-    }
-
-    /// <summary>
-    /// Rule 5 in numbers, shared by the act memo, the act-change notice and the help overlay:
-    /// "order volume x1.5, deadlines 2:45, pay per unit -15%, 2 declines".
-    /// </summary>
-    public string RatchetSummary(int act, float multiplier)
-    {
-        act = Mathf.Clamp(act, 1, 3);
-        int cut = Mathf.RoundToInt((1f - PayFactor(act)) * 100f);
-        int q = QuotaFor(act);
-        string declines = q < 0 ? "unlimited declines" : q == 0 ? "no declines: every order is yours" : q == 1 ? "1 decline" : $"{q} declines";
-        string pay = cut > 0 ? $"pay per unit -{cut}%" : "full pay per unit";
-        return $"order volume x{multiplier.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)}, " +
-               $"deadlines {Order.FormatTime(BaseDeadline(act))}, {pay}, {declines}";
-    }
-
-    /// <summary>Rule 4: once the quarter's declines are used up, every offer on the table is the player's.</summary>
-    private void AcceptOpenOffers()
-    {
-        for (int i = orders.Count - 1; i >= 0; i--)
-        {
-            Order o = orders[i];
-            if (o.State != OrderState.Offered || o.Mandatory) continue;
-            Accept(o);
-            o.OfferWindow = 0f; // card reads "no declines left" like an order that arrived accepted
-            RaiseNotice($"No declines left: \"{o.Client}\" is yours. {Order.FormatTime(o.TimeLeft)} left.", true);
-        }
     }
 
     private void HandleRunEnded(RunSummary _)
@@ -666,6 +641,18 @@ public class OrderManager : MonoBehaviour
         spawning = false;
         pendingRefills.Clear();
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// The ratchet in numbers: "order volume x1.5, deadlines 2:45, pay per unit -15%".
+    /// </summary>
+    public string RatchetSummary(int act, float multiplier)
+    {
+        act = Mathf.Clamp(act, 1, 3);
+        int cut = Mathf.RoundToInt((1f - PayFactor(act)) * 100f);
+        string pay = cut > 0 ? $"pay per unit -{cut}%" : "full pay per unit";
+        return $"order volume x{multiplier.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)}, " +
+               $"deadlines {Order.FormatTime(BaseDeadline(act))}, {pay}";
     }
 
     // ---- resources (with stub fallback for isolated testing) ------------------------
@@ -720,7 +707,7 @@ public class OrderManager : MonoBehaviour
                 SpawnOffer();
                 Changed?.Invoke();
             }
-            else Debug.Log("OrderManager debug: both slots are full.", this);
+            else Debug.Log("OrderManager debug: all slots are full.", this);
         }
 
         if (Pressed(kb, debugStockKey))
@@ -728,8 +715,8 @@ public class OrderManager : MonoBehaviour
             IResources res = Res;
             if (res != null)
             {
-                foreach (var p in products) res.Add(p.product, 3);
-                RaiseNotice("[Debug] +3 of every product.", false);
+                foreach (var p in Products) if (p != null) res.Add(p.resource, 3);
+                Debug.Log("OrderManager debug: +3 of every product.", this);
                 Changed?.Invoke();
             }
         }
@@ -737,10 +724,10 @@ public class OrderManager : MonoBehaviour
         if (Pressed(kb, debugNextActKey))
         {
             // Only simulates the act/ratchet locally when no real game clock exists.
-            int next = GameState.Act >= 3 ? 1 : GameState.Act + 1;
+            int next = GameState.Act >= Schedule.ActCount ? 1 : GameState.Act + 1;
             spawning = Running;
             GameState.Act = next;
-            GameState.TargetMultiplier = next == 1 ? 1f : next == 2 ? 1.5f : 2.25f;
+            GameState.TargetMultiplier = Schedule.Act(next)?.targetMultiplier ?? 1f;
             HandleActChanged(next);
             Debug.Log($"OrderManager debug: act {next}, multiplier {GameState.TargetMultiplier}", this);
         }

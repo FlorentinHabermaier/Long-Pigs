@@ -1,0 +1,94 @@
+{
+  "id": "FeedStore",
+  "provider": "trellis",
+  "source": "Art/Generated/trellis/FeedStore.glb",
+  "spec": {
+    "fit": "footprint",
+    "w": 2,
+    "d": 2,
+    "h": 1.5,
+    "budget": 8000,
+    "fill": 0.97,
+    "views": "multi"
+  },
+  "tris_in": 35216,
+  "clean": {
+    "merged_verts": 7823,
+    "islands": 1,
+    "removed_parts": 0,
+    "removed_faces": 0
+  },
+  "tris_before_decimate": 35216,
+  "tris_out": 8000,
+  "align_deg": 0.0,
+  "texture": "FeedStore_Albedo.png",
+  "texture_size": [
+    1024,
+    1024
+  ],
+  "source_image": "Image_0",
+  "front_scores": {
+    "0": {
+      "total": 0.795,
+      "concept": {
+        "score": 0.451,
+        "iou": 0.81,
+        "colour_diff": 0.24
+      },
+      "front": {
+        "score": 0.344,
+        "iou": 0.727,
+        "colour_diff": 0.256
+      }
+    },
+    "90": {
+      "total": 0.79,
+      "concept": {
+        "score": 0.392,
+        "iou": 0.828,
+        "colour_diff": 0.291
+      },
+      "front": {
+        "score": 0.398,
+        "iou": 0.854,
+        "colour_diff": 0.304
+      }
+    },
+    "180": {
+      "total": 0.636,
+      "concept": {
+        "score": 0.422,
+        "iou": 0.752,
+        "colour_diff": 0.22
+      },
+      "front": {
+        "score": 0.214,
+        "iou": 0.706,
+        "colour_diff": 0.328
+      }
+    },
+    "270": {
+      "total": 1.287,
+      "concept": {
+        "score": 0.61,
+        "iou": 0.83,
+        "colour_diff": 0.147
+      },
+      "front": {
+        "score": 0.678,
+        "iou": 0.857,
+        "colour_diff": 0.12
+      }
+    }
+  },
+  "yaw": 270,
+  "yaw_source": "auto",
+  "scale": 2.1573612845512677,
+  "size_m": [
+    1.94,
+    1.787,
+    2.153
+  ],
+  "fbx": "Art/Generated/trellis/fbx/FeedStore.fbx",
+  "preview": "Art/Generated/trellis/previews/FeedStore.png"
+}

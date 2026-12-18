@@ -3,12 +3,13 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Port arrows on building edges (ui-spec 11.1), drawn on the WorldMarkers layer of <see cref="UIRoot"/>.
+/// Port arrows on building edges, drawn on the World layer of <see cref="LPUIRoot"/> (UI 1.0).
+/// Conveyors carry long pigs only: a Pen has OUT ports, a Harvestry (Butcher) has IN ports; nothing else takes belts.
 ///
-///  * While the conveyor tool is active: every Pen / Butcher / Plant / Dock shows its ports.
-///    Solid arrow = a belt is connected there (brand = OUT, points away; info = IN, points into the building).
-///    Faint arrow = a free port the building could use (OUT for producers, IN for consumers).
-///  * Otherwise only the selected building shows its connected ports, so the player sees where a belt attaches.
+///  * While the conveyor tool is active: every Pen and Harvestry shows its ports.
+///    Solid arrow = a conveyor is connected there (honey = OUT, points away; cream = IN, points into the building).
+///    Faint arrow = a free port the building could use.
+///  * Otherwise only the building whose panel is open shows its connected ports, so the player sees where a belt attaches.
 ///
 /// Created on demand by the BuildingSystem; read-only on game state; never takes clicks.
 /// </summary>
@@ -16,6 +17,7 @@ using UnityEngine.UI;
 public class BeltPortMarkers : MonoBehaviour
 {
     private const float SolidSize = 26f, HollowSize = 20f, HollowAlpha = 0.45f;
+    private static readonly Color OutColor = LPStyle.Honey, InColor = LPStyle.Cream;
 
     private BuildingSystem system;
     private BuildingGrid grid;
@@ -51,13 +53,11 @@ public class BeltPortMarkers : MonoBehaviour
             foreach (Pen p in Pen.All) if (p != null && !p.IsPreview) DrawBuilding(p.OwnerBuilding, true);
             var butchers = Butcher.ActiveButchers;
             for (int i = 0; i < butchers.Count; i++) if (butchers[i] != null) DrawBuilding(butchers[i].GetComponentInParent<Building>(), true);
-            foreach (ProcessingPlant pl in ProcessingPlant.All) if (pl != null) DrawBuilding(pl.GetComponentInParent<Building>(), true);
-            foreach (ShippingDock d in ShippingDock.All) if (d != null) DrawBuilding(d.GetComponentInParent<Building>(), true);
             return;
         }
 
-        InspectorUI ui = InspectorUI.Instance;
-        if (ui != null && ui.IsOpen && ui.Current != null) DrawBuilding(ui.Current, false);
+        Building open = LPUI.OpenPanelBuilding;
+        if (open != null) DrawBuilding(open, false);
     }
 
     private void DrawBuilding(Building b, bool showFree)
@@ -65,8 +65,8 @@ public class BeltPortMarkers : MonoBehaviour
         if (b == null) return;
         BuildingRef r = BuildingRef.Of(b);
         if (r == null) return;
-        bool canOut = r.Kind == BuildingKind.Pen || r.Kind == BuildingKind.Butcher || r.Kind == BuildingKind.Plant;
-        bool canIn = r.Kind == BuildingKind.Butcher || r.Kind == BuildingKind.Plant || r.Kind == BuildingKind.Dock;
+        bool canOut = r.Kind == BuildingKind.Pen;
+        bool canIn = r.Kind == BuildingKind.Butcher;
         if (!canOut && !canIn) return;
         BeltPorts ports = BeltPorts.Of(b);
         if (ports == null) return;
@@ -77,14 +77,14 @@ public class BeltPortMarkers : MonoBehaviour
             ConveyorNetwork.GetOutputs(b, scratch);
             outs = scratch.Count;
             foreach (ConveyorBelt belt in scratch)
-                if (belt != null) Arrow(belt.Cell - belt.Direction, belt.Direction, UITheme.Brand, true);
+                if (belt != null) Arrow(belt.Cell - belt.Direction, belt.Direction, OutColor, true);
         }
         if (canIn)
         {
             ConveyorNetwork.GetInputs(b, scratch);
             ins = scratch.Count;
             foreach (ConveyorBelt belt in scratch)
-                if (belt != null) Arrow(belt.Cell, belt.Direction, UITheme.Info, true);
+                if (belt != null) Arrow(belt.Cell, belt.Direction, InColor, true);
         }
         if (!showFree) return;
 
@@ -98,16 +98,16 @@ public class BeltPortMarkers : MonoBehaviour
             if (sideCells.Count == 0) continue;
             sideCells.Sort((a, c) => a.x != c.x ? a.x.CompareTo(c.x) : a.y.CompareTo(c.y));
             int m = sideCells.Count / 2;
-            if (canOut && outs == 0) Arrow(sideCells[m], dir, UITheme.Brand, false);
+            if (canOut && outs == 0) Arrow(sideCells[m], dir, OutColor, false);
             if (canIn && ins == 0)
             {
                 if (canOut && outs == 0)
                 {
                     if (sideCells.Count < 2) continue; // a one-cell side shows only its OUT port
                     Vector2Int ic = sideCells[(m + sideCells.Count - 1) % sideCells.Count];
-                    Arrow(ic + dir, -dir, UITheme.Info, false);
+                    Arrow(ic + dir, -dir, InColor, false);
                 }
-                else Arrow(sideCells[m] + dir, -dir, UITheme.Info, false);
+                else Arrow(sideCells[m] + dir, -dir, InColor, false);
             }
         }
     }
@@ -124,22 +124,28 @@ public class BeltPortMarkers : MonoBehaviour
         Vector2 sd = (Vector2)(s1 - s0);
         if (sd.sqrMagnitude < 0.01f) return;
 
-        if (layer == null) layer = UIRoot.Layer(UILayer.WorldMarkers);
+        if (layer == null) layer = LPUIRoot.Layer(LPLayer.World);
         if (layer == null) return;
         Image img;
         if (used < pool.Count && pool[used] != null) img = pool[used];
         else
         {
-            img = UITheme.Icon(layer, UIIcon.ArrowRight, SolidSize, color, "PortArrow");
-            var le = img.GetComponent<LayoutElement>();
-            if (le != null) le.ignoreLayout = true;
+            // runtime pool of world markers (one per visible port, count unknown up front): created here, not in a prefab
+            var go = new GameObject("PortArrow", typeof(RectTransform)) { layer = 5 };
+            var nrt = (RectTransform)go.transform;
+            nrt.SetParent(layer, false);
+            nrt.anchorMin = nrt.anchorMax = nrt.pivot = new Vector2(0.5f, 0.5f);
+            img = go.AddComponent<Image>();
+            img.sprite = LPKit.ArrowRight;
+            img.preserveAspect = true;
+            img.raycastTarget = false;
             if (used < pool.Count) pool[used] = img; else pool.Add(img);
         }
         used++;
         float size = solid ? SolidSize : HollowSize;
         RectTransform rt = img.rectTransform;
         rt.sizeDelta = new Vector2(size, size);
-        rt.localPosition = UIRoot.ScreenToLayer(UILayer.WorldMarkers, s0);
+        rt.localPosition = LPUIRoot.ScreenToLayer(LPLayer.World, s0);
         rt.localEulerAngles = new Vector3(0f, 0f, Mathf.Atan2(sd.y, sd.x) * Mathf.Rad2Deg);
         Color c = color;
         if (!solid) c.a *= HollowAlpha;

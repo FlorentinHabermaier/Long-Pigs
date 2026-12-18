@@ -10,7 +10,8 @@ using UnityEngine.InputSystem;
 /// </summary>
 public class PlacementUndo : MonoBehaviour
 {
-    public const float WindowSeconds = 10f;
+    /// <summary>Undo window in seconds (EconomyConfig.undoWindowSeconds).</summary>
+    public static float WindowSeconds => GameConfig.Instance.Economy.undoWindowSeconds;
 
     private static PlacementUndo instance;
     private readonly List<Building> last = new List<Building>();
@@ -92,10 +93,10 @@ public class PlacementUndo : MonoBehaviour
 
     public void Undo()
     {
-        if (!HasRecord) { InspectorUI.Log("Nothing to undo.", true); return; }
+        if (!HasRecord) { LPUI.Banner("NOTHING TO UNDO", LPBannerKind.Bad); return; }
         if (Time.unscaledTime - lastTime > WindowSeconds)
         {
-            InspectorUI.Log("Undo only works for " + Mathf.RoundToInt(WindowSeconds) + " s after placing. Demolish it instead.", true);
+            LPUI.Banner("TOO LATE TO UNDO", LPBannerKind.Bad);
             last.Clear();
             lastTurns.Clear();
             return;
@@ -130,10 +131,10 @@ public class PlacementUndo : MonoBehaviour
         lastTurns.Clear();
         if (done > 0 || turnedBack > 0)
         {
-            string text = "Undone: " + label;
-            if (refunded > 0) text += ", +" + UITheme.Money(refunded) + " refunded";
-            AlertFeedUI.Post(text, UIStatus.Idle, (Building)null, 6f, "undo");
+            string text = "UNDONE";
+            if (refunded > 0) text += " " + LPNames.MoneyDelta(refunded);
+            LPUI.Banner(text, LPBannerKind.Neutral);
         }
-        if (refused > 0) InspectorUI.Log("Could not undo " + refused + ": " + (why ?? "it is in use."), true);
+        if (refused > 0) LPUI.Banner("CAN'T UNDO THAT NOW", LPBannerKind.Bad);
     }
 }

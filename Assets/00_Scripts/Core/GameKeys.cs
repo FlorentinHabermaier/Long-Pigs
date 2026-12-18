@@ -4,12 +4,13 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// The one table of gameplay keys (ui-spec 7.10). The help overlay, the "?" tooltip and the pause menu's key settings
+/// The one table of gameplay keys (UI 1.0, plan 2.12). The settings menu's key list and the info overlay's rule book
 /// are generated from it, so the key list cannot drift from the bindings.
 ///
-/// The letter keys are rebindable (pause menu > Settings > Keys). Code reads them through the properties below
-/// (<c>kb[GameKeys.Buy]</c>); a rebind is stored in PlayerPrefs and applies on the next key press. Fixed keys (Space,
-/// Esc, F1-F3, digits, WASD, arrows, Delete) are not rebindable and a letter can never be bound to them.
+/// The letter keys are rebindable in code (<see cref="TryRebind"/>; the settings list is read-only in 1.0). Code reads
+/// them through the properties below (<c>kb[GameKeys.Buy]</c>); a rebind is stored in PlayerPrefs. Fixed keys (Space,
+/// Esc, F1-F3, Tab, digits, WASD, arrows, Delete, Enter) are not rebindable and a letter can never be bound to them.
+/// Prefs of removed actions (collect, restock, alerts, auto, line, product cycle) are ignored.
 /// </summary>
 public static class GameKeys
 {
@@ -24,8 +25,7 @@ public static class GameKeys
     /// <summary>A rebindable letter key.</summary>
     public enum Action
     {
-        Help, CollectAll, RestockAll, DeliverAll, JumpAlert, AlertLog, Frame,
-        Buy, ProcessAll, AutoToggle, LineToggle, PrevProduct, NextProduct, RotateBelt
+        Help, BuildMenu, ShipAll, Frame, Buy, Harvest, GrowMax, RotateBelt, Feed
     }
 
     public struct Rebindable
@@ -39,19 +39,14 @@ public static class GameKeys
     /// <summary>Every rebindable action with its default key (order = order in the settings list).</summary>
     public static readonly Rebindable[] RebindableKeys =
     {
-        new Rebindable(Action.Help, "Help", Key.H),
-        new Rebindable(Action.CollectAll, "Collect all", Key.C),
-        new Rebindable(Action.RestockAll, "Restock all (Shift = feed)", Key.N),
-        new Rebindable(Action.DeliverAll, "Deliver all", Key.V),
-        new Rebindable(Action.JumpAlert, "Jump to newest alert", Key.J),
-        new Rebindable(Action.AlertLog, "Alert log", Key.L),
-        new Rebindable(Action.Frame, "Frame selected", Key.F),
-        new Rebindable(Action.Buy, "Pen: buy units", Key.B),
-        new Rebindable(Action.ProcessAll, "Pen: harvest / process all ready", Key.G),
-        new Rebindable(Action.AutoToggle, "Pen: hands-free / Plant: Auto", Key.T),
-        new Rebindable(Action.LineToggle, "Plant line / Dock surplus", Key.X),
-        new Rebindable(Action.PrevProduct, "Plant: previous product", Key.Q),
-        new Rebindable(Action.NextProduct, "Plant: next product", Key.E),
+        new Rebindable(Action.Help, "How to play", Key.H),
+        new Rebindable(Action.BuildMenu, "Build menu", Key.Q),
+        new Rebindable(Action.ShipAll, "Ship all ready orders", Key.V),
+        new Rebindable(Action.Frame, "Focus selected building", Key.F),
+        new Rebindable(Action.Buy, "Pen: buy long pigs", Key.B),
+        new Rebindable(Action.Harvest, "Pen: harvest ready", Key.G),
+        new Rebindable(Action.Feed, "Pen: feed", Key.N),
+        new Rebindable(Action.GrowMax, "Pen: GrowMax dose", Key.M),
         new Rebindable(Action.RotateBelt, "Conveyor: turn tile", Key.R),
     };
 
@@ -60,8 +55,6 @@ public static class GameKeys
     /// <summary>Raised after a rebind or a reset to defaults (text that names keys can refresh).</summary>
     public static event System.Action Changed;
 
-    /// <summary>Fixed key for 2x speed (tutorial texts name it).</summary>
-    public const string SpeedUpKey = "F2";
     private static readonly Dictionary<Action, Key> current = new Dictionary<Action, Key>();
     private static bool loaded;
 
@@ -164,115 +157,75 @@ public static class GameKeys
     public static string Name(Action a) => Name(Get(a));
 
     // ---- keys read by code (properties: they follow rebinds)
-    public static Key RestockAll => Get(Action.RestockAll);
     public static Key Help => Get(Action.Help);
-    public static Key CollectAll => Get(Action.CollectAll);
-    public static Key DeliverAll => Get(Action.DeliverAll);
-    public static Key JumpAlert => Get(Action.JumpAlert);
-    public static Key AlertLog => Get(Action.AlertLog);
+    public static Key BuildMenu => Get(Action.BuildMenu);
+    public static Key ShipAll => Get(Action.ShipAll);
     public static Key Frame => Get(Action.Frame);
     public static Key Buy => Get(Action.Buy);
-    public static Key ProcessAll => Get(Action.ProcessAll);
-    public static Key AutoToggle => Get(Action.AutoToggle);
-    public static Key LineToggle => Get(Action.LineToggle);
-    public static Key PrevProduct => Get(Action.PrevProduct);
-    public static Key NextProduct => Get(Action.NextProduct);
+    public static Key Harvest => Get(Action.Harvest);
+    public static Key GrowMax => Get(Action.GrowMax);
+    public static Key Feed => Get(Action.Feed);
     public static Key RotateBelt => Get(Action.RotateBelt);
 
     /// <summary>On a Mac the F-keys need fn unless "Use F1, F2, etc. keys as standard function keys" is on.</summary>
     public const string MacFnNote = "Mac: F-keys may need fn";
 
-    /// <summary>One-line rules summary (help overlay, pause menu): the short form of rule 1.</summary>
-    public const string RulesLine = "3 missed orders = replaced  ·  survive 20:00 = promoted";
+    /// <summary>One-line rules summary (info overlay, pause menu).</summary>
+    public const string RulesLine = "Broke = fired  -  survive 20:00 = promoted";
 
-    /// <summary>
-    /// The whole player-facing order / economy rulebook (Docs/Design/rules-simplified.md, section 2): eight sentences.
-    /// Placeholders are filled from the live config by <see cref="RuleBookText"/>: {0} strike limit, {1} decline window
-    /// (s), {2}/{3}/{4} declines in Q1/Q2/Q3, {5} dock share, {6} first-contract client.
-    /// </summary>
+    /// <summary>The player-facing rule book (plan 5.4): seven sentences, no live lookups.</summary>
     public static readonly string[] RuleBook =
     {
-        "Miss {0} orders and you are replaced; survive until 20:00 and you are promoted.",
-        "An order pays only when it is complete; if its clock runs out, delivered units are lost and you get a strike.",
-        "An order's clock starts the moment it arrives; if you do not decline within {1} s, it is yours.",
-        "You may decline {2} orders in Q1, {3} in Q2 and {4} in Q3; with none left, orders arrive already accepted.",
-        "Every quarter Corporate raises order volume, shortens deadlines, cuts pay per unit and allows fewer declines (see the quarter memo).",
-        "In Q1 Corporate only orders what your farm can make; from Q2 it also orders Mince, Sausage and Fillet, so build a Processing Plant.",
-        "Goods no order needs are sold at the Shipping Dock for {5}.",
-        "Your first contract ({6}) has no deadline and cannot be declined.",
+        "Accept an order on its clipboard, make the goods, and press the check to ship it. You are paid when it ships.",
+        "An accepted order that runs out of time is lost and costs a penalty.",
+        "Long pigs only eat when you feed them: press Feed in the Pen. Buy Feed and GrowMax at the Feed Store; GrowMax makes them grow faster, at a price.",
+        "Pen -> Harvestry makes Fresh Cut. The Butchery turns Fresh Cut into Mince, Sausage and Steak.",
+        "A Dispatchery ships ready orders by itself and buys your surplus at half price.",
+        "Every few minutes Corporate raises the targets: bigger orders, less pay per piece.",
+        "Run out of money with nothing left to sell, and you are fired. Make it to 20:00, and you are promoted.",
     };
 
-    /// <summary>The eight rules, numbered, one per line, with the numbers of the running config.</summary>
+    /// <summary>The rules, numbered, one per line.</summary>
     public static string RuleBookText()
     {
-        OrderManager om = OrderManager.Instance;
-        string Declines(int act)
-        {
-            int q = om != null ? om.DeclineQuota(act) : act == 1 ? 3 : act == 2 ? 2 : 0;
-            return q < 0 ? "any number of" : q == 0 ? "none" : q.ToString();
-        }
-        float share = om != null ? om.SpotShare : AutomationBalance.SpotPriceFactor;
-        string spot = Mathf.Approximately(share, 0.5f) ? "half price" : Mathf.RoundToInt(share * 100f) + "% of the order price";
-        object[] args =
-        {
-            om != null ? om.StrikeLimit : 3,
-            Mathf.RoundToInt(om != null ? om.DeclineWindow : 25f),
-            Declines(1), Declines(2), Declines(3),
-            spot,
-            om != null ? om.FirstContractClient : "Sunny Acres Staff Canteen",
-        };
-        var sb = new System.Text.StringBuilder();
+        var sb = new StringBuilder();
         for (int i = 0; i < RuleBook.Length; i++)
         {
-            string line;
-            try { line = string.Format(RuleBook[i], args); }
-            catch (System.FormatException) { line = RuleBook[i]; }
             if (i > 0) sb.Append('\n');
-            sb.Append(i + 1).Append(". ").Append(line);
+            sb.Append(i + 1).Append(". ").Append(RuleBook[i]);
         }
         return sb.ToString();
     }
 
-    /// <summary>The key table with the current bindings.</summary>
+    /// <summary>The key table with the current bindings (plan 2.12).</summary>
     public static Binding[] All
     {
         get
         {
             string N(Action a) => Name(a);
-            // Same words as the pen panel: "Harvest all" / "Hands-free harvesting" in Act 1, "Process all" /
-            // "Auto-dispatch" from Act 2 (UI/Inspectors/PenInspector.cs).
-            int act = GameState.Act;
-            string processAll = (act <= 1 ? "Harvest" : "Process") + " all ready";
-            string autoWord = act <= 1 ? "Hands-free harvesting" : act == 2 ? "Auto-dispatch" : "OUTFLOW";
             return new[]
             {
                 new Binding("Global", "Space", "Pause / resume"),
                 new Binding("Global", "F1 / F2 / F3", "Speed 1x / 2x / 3x (" + MacFnNote + ")"),
                 new Binding("Global", "Tab", "Cycle speed"),
                 new Binding("Global", "Esc / right-click", "Back one step (nothing open: pause menu)"),
-                new Binding("Global", N(Action.Help), "This help"),
-                new Binding("Farm", N(Action.CollectAll), "Collect all cold stores into stock"),
-                new Binding("Farm", N(Action.RestockAll), "Restock all pens to capacity"),
-                new Binding("Farm", "Shift+" + N(Action.RestockAll), "Restock feed (all feeds in use)"),
-                new Binding("Farm", N(Action.DeliverAll), "Deliver all open orders from stock"),
-                new Binding("Farm", N(Action.JumpAlert) + " / " + N(Action.AlertLog), "Jump to newest alert / alert log"),
-                new Binding("Farm", "Click feed chip", "Buy +5 sacks (Shift = +10)"),
-                new Binding("Build", "1 - 6", "Pen, Butcher, Plant, Feed Store, Conveyor, Dock"),
+                new Binding("Global", N(Action.Help), "How to play"),
+                new Binding("Global", N(Action.ShipAll), "Ship all ready orders"),
+                new Binding("Build", N(Action.BuildMenu), "Open / close the build menu"),
+                new Binding("Build", "1 - 6", "Pen, Harvestry, Butchery, Feed Store, Conveyor, Dispatchery"),
                 new Binding("Build", "Shift + click", "Place several"),
                 new Binding("Build", "Drag / " + N(Action.RotateBelt), "Conveyor: lay a run / turn the tile"),
+                new Binding("Build", "Ctrl/Cmd+Z", "Undo last placement (10 s, full refund)"),
                 new Binding("Build", "Delete / Backspace", "Demolish selected (asks first)"),
-                new Binding("Build", "Ctrl/Cmd+Z", "Undo last placement or belt run (10 s, full refund)"),
-                new Binding("Pen", N(Action.Buy) + " / Shift+" + N(Action.Buy), "Buy 1 / 5 units"),
-                new Binding("Pen", N(Action.ProcessAll), processAll),
-                new Binding("Pen", N(Action.AutoToggle), autoWord + " on / off (needs a belt)"),
-                new Binding("Plant", N(Action.PrevProduct) + " / " + N(Action.NextProduct), "Previous / next product"),
-                new Binding("Plant", N(Action.AutoToggle), "Auto (follow open orders)"),
-                new Binding("Plant", N(Action.LineToggle), "Line on / off"),
-                new Binding("Dock", N(Action.LineToggle), "Sell surplus on / off (shipping to orders is always on)"),
+                new Binding("Build", N(Action.Frame), "Focus selected building"),
+                new Binding("Pen", N(Action.Buy) + " / Shift+" + N(Action.Buy), "Buy 1 / 5 long pigs"),
+                new Binding("Pen", N(Action.Harvest), "Harvest ready long pigs"),
+                new Binding("Pen", N(Action.Feed), "Feed the pen"),
+                new Binding("Pen", N(Action.GrowMax), "GrowMax dose"),
+                new Binding("Butch", "Enter / click", "Next line"),
                 new Binding("Camera", "WASD / arrows", "Pan (Shift = fast)"),
-                new Binding("Camera", "Drag (left / right / middle)", "Grab and move the map"),
+                new Binding("Camera", "Drag", "Grab and move the map"),
                 new Binding("Camera", "Wheel", "Zoom"),
-                new Binding("Camera", N(Action.Frame) + " / double-click", "Frame selected building"),
                 new Binding("Camera", "Home", "Recentre"),
             };
         }
@@ -311,7 +264,7 @@ public static class GameKeys
                 byContext[b.Context] = line;
                 order.Add(b.Context);
             }
-            if (line.Length > 0) line.Append("  ·  ");
+            if (line.Length > 0) line.Append("  -  ");
             line.Append(b.Keys).Append(' ').Append(b.Action);
         }
         foreach (string c in order) sb.Append(c).Append(": ").Append(byContext[c]).Append('\n');

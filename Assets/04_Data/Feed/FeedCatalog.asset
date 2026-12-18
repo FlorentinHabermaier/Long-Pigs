@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 68cb3e7af31084cd3a4f2ca7db20a280, type: 3}
+  m_Name: FeedCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::FeedCatalog
+  feeds:
+  - {fileID: 11400000, guid: af7b1dabd807046aab50883c0187883f, type: 2}
+  - {fileID: 11400000, guid: 85f53b3373fd04febb79c51bd769b7a4, type: 2}
+  - {fileID: 11400000, guid: 2af8713c356b1436da3116f6ece2b80a, type: 2}
+  priceMultiplierByAct:
+  - 1
+  - 1
+  - 1

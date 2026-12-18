@@ -9,9 +9,11 @@ using UnityEngine.InputSystem;
 ///   - hover shows one ghost tile; R turns its direction (there is no building rotation: a drag sets direction),
 ///   - left-drag lays a straight or L-shaped run, every tile pointing the way the drag goes
 ///     (the first axis the mouse moves along is the first leg),
-///   - release pays $<see cref="AutomationBalance.BeltCost"/> per NEW tile (as many as the budget covers, in drag
+///   - release pays the Conveyor BuildingData price per NEW tile (as many as the budget covers, in drag
 ///     order); dragging over existing belts re-routes them for free; other buildings are skipped,
 ///   - the mode stays on for the next run until Esc / right click / the hotkey again.
+/// Conveyors carry long pigs only: Pen OUT -> Harvestry IN. The hint under the cursor says so; Butchery, Feed Store and
+/// Dispatchery "take no conveyors" (UI 1.0, plan 2.3 / 2.5 / 2.6 / 6.10).
 /// </summary>
 public partial class BuildingSystem
 {
@@ -184,7 +186,7 @@ public partial class BuildingSystem
     private int EvaluateBeltPath()
     {
         BuildingData data = BeltData;
-        int price = data != null ? data.CurrentCost : AutomationBalance.BeltCost;
+        int price = data != null ? data.CurrentCost : 0;
         int money = HasResources ? Services.Resources.Get(ResourceType.Money) : int.MaxValue;
         int cost = 0;
         for (int i = 0; i < beltPath.Count; i++)
@@ -252,7 +254,7 @@ public partial class BuildingSystem
         if (poor > 0)
         {
             BuildingData data = BeltData;
-            lastShortfall = Mathf.Max(0, (data != null ? data.CurrentCost : AutomationBalance.BeltCost) * poor);
+            lastShortfall = Mathf.Max(0, (data != null ? data.CurrentCost : 0) * poor);
             deniedReason = DenyReason.Money;
             deniedUntil = Time.unscaledTime + deniedFlashDuration;
             PlayClip(deniedClip);
@@ -276,7 +278,7 @@ public partial class BuildingSystem
         }
         string text;
         if (!beltDragging)
-            text = $"Conveyor ${(BeltData != null ? BeltData.CurrentCost : AutomationBalance.BeltCost)}/tile\nDrag to lay a run, R turns";
+            text = $"Conveyor ${(BeltData != null ? BeltData.CurrentCost : 0)}/tile\nDrag from a Pen to a Harvestry, {GameKeys.Name(GameKeys.Action.RotateBelt)} turns";
         else
         {
             text = count > 0 ? $"Conveyor x{count}  ${cost}" : "Conveyor";
@@ -287,7 +289,7 @@ public partial class BuildingSystem
         if (poor > 0) text += $"\nBudget covers {count} of {count + poor} tiles";
         if (blocked > 0 && beltDragging) text += $"\n{blocked} cell(s) occupied";
         if (Time.unscaledTime < deniedUntil)
-            text += deniedReason == DenyReason.Site ? "\nSite unavailable" : $"\nBudget insufficient: ${lastShortfall} short";
+            text += deniedReason == DenyReason.Site ? "\nCan't build there" : $"\nNot enough money: ${lastShortfall} short";
         return text;
     }
 
@@ -322,11 +324,15 @@ public partial class BuildingSystem
 
     // ------------------------------------------------------------------ snap chips (ui-spec 11.2)
 
-    private enum Cargo { Unknown, Units, Meat, Goods }
+    private enum Cargo { Unknown, Units }
+
+    // label colours (UI 1.0 palette): OUT honey, IN / ok green, warning salmon, neutral muted, refusal red
+    private static readonly Color ChipOut = LPStyle.Honey, ChipIn = LPStyle.BarGreen, ChipWarn = LPStyle.BarSalmon,
+                                  ChipDim = LPStyle.Muted, ChipBad = LPStyle.Bad;
 
     private static string Tint(Color c, string text) => "<color=#" + ColorUtility.ToHtmlStringRGB(c) + ">" + text + "</color>";
 
-    /// <summary>"OUT: Pen 2  ->  IN: Butcher 1" for the run under the cursor, with a warning when the end refuses the cargo.</summary>
+    /// <summary>"OUT: Pen 2  >  IN: Harvestry 1" for the run under the cursor, with a warning when the end refuses the cargo.</summary>
     private string BeltPortChips()
     {
         if (beltPath.Count == 0) return null;
@@ -343,33 +349,33 @@ public partial class BuildingSystem
         {
             Building origin = BeltRun.From(sr.Belt).Source;
             cargo = CargoOf(origin != null ? BuildingRef.Of(origin) : null);
-            head = Tint(UITheme.Info, "Continues belt" + (origin != null ? " from " + InspectorNames.Short(origin) : ""));
+            head = Tint(ChipIn, "Continues conveyor" + (origin != null ? " from " + InspectorNames.Short(origin) : ""));
         }
         else if (sr != null && sr.Kind != BuildingKind.Belt)
         {
             cargo = CargoOf(sr);
             head = cargo != Cargo.Unknown
-                ? Tint(UITheme.Brand, "OUT: " + InspectorNames.Short(src))
-                : Tint(UITheme.Warn, InspectorNames.Short(src) + " sends nothing out");
+                ? Tint(ChipOut, "OUT: " + InspectorNames.Short(src))
+                : Tint(ChipWarn, InspectorNames.Short(src) + " sends nothing out");
         }
-        else head = Tint(UITheme.TextDim, "Start: no building");
+        else head = Tint(ChipDim, "Start: no building");
 
         string tail;
         BuildingRef dr = dst != null ? BuildingRef.Of(dst) : null;
-        if (dr == null) tail = Tint(UITheme.TextDim, "End: no building yet");
+        if (dr == null) tail = Tint(ChipDim, "End: no building yet");
         else if (dr.Kind == BuildingKind.Belt)
         {
             Building end = dr.Belt != null ? BeltRun.From(dr.Belt).Destination : null;
             BuildingRef er = end != null ? BuildingRef.Of(end) : null;
             string why = er != null ? Refusal(er, cargo) : null;
-            tail = why != null ? Tint(UITheme.Bad, "Joins belt into " + InspectorNames.Short(end) + ": " + why)
-                 : Tint(UITheme.Info, "Joins belt" + (end != null ? " into " + InspectorNames.Short(end) : ""));
+            tail = why != null ? Tint(ChipBad, "Joins conveyor into " + InspectorNames.Short(end) + ": " + why)
+                 : Tint(ChipIn, "Joins conveyor" + (end != null ? " into " + InspectorNames.Short(end) : ""));
         }
         else
         {
             string why = Refusal(dr, cargo);
-            tail = why == null ? Tint(UITheme.Info, "IN: " + InspectorNames.Short(dst))
-                 : Tint(dr.Kind == BuildingKind.Pen || dr.Kind == BuildingKind.FeedStore ? UITheme.Bad : UITheme.Warn,
+            tail = why == null ? Tint(ChipIn, "IN: " + InspectorNames.Short(dst))
+                 : Tint(ChipBad,
                         InspectorNames.Short(dst) + ": " + why);
         }
         return head + "  >  " + tail;
@@ -380,25 +386,22 @@ public partial class BuildingSystem
         if (r == null) return Cargo.Unknown;
         switch (r.Kind)
         {
-            case BuildingKind.Pen: return Cargo.Units;
-            case BuildingKind.Butcher: return Cargo.Meat;
-            case BuildingKind.Plant: return Cargo.Goods;
+            case BuildingKind.Pen: return Cargo.Units; // the only building that sends anything out
             default: return Cargo.Unknown;
         }
     }
 
-    /// <summary>Why <paramref name="r"/> would refuse this cargo (null = it takes it).</summary>
+    /// <summary>Why <paramref name="r"/> would refuse this cargo (null = it takes it). Only a Harvestry takes conveyors.</summary>
     private static string Refusal(BuildingRef r, Cargo cargo)
     {
-        string unit = InspectorNames.Unit(true);
         switch (r.Kind)
         {
-            case BuildingKind.Pen: return "takes no belts";
-            case BuildingKind.FeedStore: return "takes no belts";
-            case BuildingKind.Butcher: return cargo == Cargo.Meat || cargo == Cargo.Goods ? "takes " + unit + " only" : null;
-            case BuildingKind.Plant: return cargo == Cargo.Units ? "takes Fresh Cuts only, not " + unit
-                                          : cargo == Cargo.Goods ? "takes Fresh Cuts only" : null;
-            case BuildingKind.Dock: return cargo == Cargo.Units ? "ships goods, not " + unit : null;
+            case BuildingKind.Butcher: return null; // long pigs (the only cargo) go in
+            case BuildingKind.Pen:
+            case BuildingKind.Plant:
+            case BuildingKind.FeedStore:
+            case BuildingKind.Dock:
+                return "takes no conveyors";
             default: return null;
         }
     }

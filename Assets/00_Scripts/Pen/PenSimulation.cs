@@ -6,7 +6,7 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// Simulates the long pigs inside any IPen on the same GameObject.
 /// Every tick it changes weight, health and stress based on the pen's feed type and stocking density.
-/// Every feeding cycle it consumes feed from Services.Resources; pigs that get no ration starve.
+/// Feeding is manual (FeedAll, Feed button in the Pen panel): a fed pig stays fed fedDuration seconds, then it starves.
 /// Pigs whose health reaches 0 are removed from the pen and GameEvents.PigDied is fired.
 ///
 /// Design notes (see Docs/Tasks/T05-pen-simulation.md):
@@ -39,105 +39,28 @@ public class PenSimulation : MonoBehaviour
         MarketReady = 1 << 6,   // reached processing weight
     }
 
+    /// <summary>
+    /// UI 1.0 Pen panel classes (plan 1.6). Each living inhabitant is counted exactly once; priority top to bottom:
+    /// IllInjured (Sick or Injured), Starved (Starving or Underweight), Lightweight (&lt; Harvestry minimum 60 kg),
+    /// Midweight (&lt; market weight 90 kg), Fat (&gt;= market weight: ready). Index = LPNames.PigClassSprite / PigClassName.
+    /// </summary>
+    public enum PigClass { Starved = 0, Lightweight = 1, Midweight = 2, Fat = 3, IllInjured = 4 }
+
     // ------------------------------------------------------------------ Tunables
+    // Balance lives in GameConfig: PenSimulation (rates), PigBalance (weight / health thresholds) and the
+    // FeedCatalog (growth profiles of Feed and GrowMax).
 
-    [Header("Simulation")]
-    [Tooltip("Seconds of game time between simulation ticks. Rates below are per minute and are scaled by this.")]
-    [SerializeField, Min(0.05f)] private float tickInterval = 0.5f;
-
-    [Header("Feeding")]
-    [Tooltip("Seconds between feedings. Each living pig needs rations once per cycle.")]
-    [SerializeField, Min(1f)] private float feedingInterval = 15f;
-    [Tooltip("Feed units each pig eats per feeding.")]
-    [SerializeField, Min(0)] private int rationsPerPig = 1;
-    [Tooltip("A pig counts as starving once it has not been fed for feedingInterval * this factor.")]
-    [SerializeField, Min(1f)] private float starvingGraceFactor = 1.2f;
-    [Tooltip("If Services.Resources is missing (isolated testing), pigs are fed for free instead of starving.")]
-    [SerializeField] private bool freeFeedWithoutResources = true;
-
-    [Serializable]
-    public struct FeedProfile
-    {
-        [Tooltip("kg gained per minute while fed.")] public float weightGainPerMinute;
-        [Tooltip("Health change per minute while fed (negative = damage).")] public float healthPerMinute;
-        [Tooltip("Stress change per minute while fed.")] public float stressPerMinute;
-    }
-
-    [Header("Feed types (per minute, while fed)")]
-    [Tooltip("Filler: slowest growth, malnutrition (health loss), shows 'bony' after a while.")]
-    [SerializeField] private FeedProfile cheapFeed    = new FeedProfile { weightGainPerMinute = 7f,  healthPerMinute = -0.07f, stressPerMinute = 0.03f };
-    [Tooltip("Decent feed: no health loss, but boredom stress and the confinement floor still apply.")]
-    [SerializeField] private FeedProfile standardFeed = new FeedProfile { weightGainPerMinute = 9f,  healthPerMinute =  0.00f, stressPerMinute = 0.02f }; // ECO: 10 -> 9 kg/min (sim_v4.py)
-    [Tooltip("Growth hormones: fastest, heart strain and hormonal aggression (agitated within ~3 min, sooner when crowded).")]
-    [SerializeField] private FeedProfile growMaxFeed  = new FeedProfile { weightGainPerMinute = 18f, healthPerMinute = -0.06f, stressPerMinute = 0.25f };
-
-    [Header("Malnutrition (Cheap feed)")]
-    [Tooltip("Minutes of Cheap feed after which a pig counts as malnourished and shows Underweight ('bony'), whatever its kg.")]
-    [SerializeField, Min(0f)] private float malnourishedAfterMinutes = 2f;
-    [Tooltip("How fast the malnutrition counter goes down per minute on other feed.")]
-    [SerializeField, Min(0f)] private float malnutritionRecoveryPerMinute = 1f;
-
-    [Header("Starvation (per minute, while starving)")]
-    [SerializeField] private float starvingWeightLossPerMinute = 10f;
-    [SerializeField] private float starvingHealthPerMinute = -0.25f;
-    [SerializeField] private float starvingStressPerMinute = 0.30f;
-
-    [Header("Density")]
-    [Tooltip("Occupancy (alive / capacity) below which crowding adds no stress.")]
-    [SerializeField, Range(0f, 1f)] private float comfortableOccupancy = 0.9f;
-    [Tooltip("Extra stress per minute at 100% occupancy (scales linearly from comfortableOccupancy, keeps rising when overstocked).")]
-    [SerializeField] private float crowdingStressPerMinute = 0.12f;
-    [Tooltip("Upper limit of the crowding factor (1 = at capacity). Pens can be overstocked above capacity (density optimization).")]
-    [SerializeField, Min(1f)] private float maxCrowdingFactor = 1f; // ECO1: 2 -> 1 (overstock stress capped at the at-capacity level)
-    [Tooltip("Occupancy above which pigs get crushed / injured (1 = at capacity).")]
-    [SerializeField, Range(0f, 3f)] private float crushOccupancy = 1.3f; // ECO1: 1 -> 1.3 (crushing starts near the hard limit, ~12/9)
-    [Tooltip("Occupancy at which crush damage is at its maximum.")]
-    [SerializeField, Range(0.1f, 3f)] private float crushFullOccupancy = 1.5f;
-    [Tooltip("Health loss per minute at crushFullOccupancy (scales from crushOccupancy).")]
-    [SerializeField] private float crushHealthPerMinute = 0.04f; // ECO1: 0.15 -> 0.04 (crush made density optimization a trap)
-    [Tooltip("Stress relief per minute when below comfortable occupancy (never below the confinement floor).")]
-    [SerializeField] private float spaceReliefPerMinute = 0.05f;
-
-    [Header("Confinement (no pen is a good pen)")]
-    [Tooltip("The minimum stress rises by this per minute a pig has been held.")]
-    [SerializeField] private float confinementStressFloorPerMinute = 0.18f;
-    [Tooltip("Upper limit of the confinement stress floor. Above fightStressThreshold means long-held pigs always fight.")]
-    [SerializeField, Range(0f, 1f)] private float confinementStressFloorMax = 0.78f;
-
-    [Header("Fighting")]
-    [Tooltip("Stress above which pigs fight each other.")]
-    [SerializeField, Range(0f, 1f)] private float fightStressThreshold = 0.7f;
-    [Tooltip("Health loss per minute caused by one pig at stress 1 (scales from the threshold). Needs at least 2 pigs.")]
-    [SerializeField] private float fightHealthPerMinute = 0.12f;
-    [Tooltip("Share of an agitated pig's fight damage that goes to the lightest calm pen-mate (the victim). The rest hurts the aggressor. With no calm pen-mate the aggressors take it all.")]
-    [SerializeField, Range(0f, 1f)] private float fightVictimShare = 0.5f;
-    [Tooltip("Stress per minute a victim gains from each pig biting it (victims become agitated too).")]
-    [SerializeField] private float victimStressPerMinute = 0.3f;
-    [Tooltip("Seconds a pig keeps the 'Injured' look after taking fight or crush damage.")]
-    [SerializeField, Min(0f)] private float injuredDisplaySeconds = 4f;
-
-    [Header("Weight")]
-    [Tooltip("Weight given to a pig that enters the pen without one.")]
-    [SerializeField, Min(1f)] private float startWeight = 45f;
-    [Tooltip("Health given to a pig that enters the pen without one.")]
-    [SerializeField, Range(0.01f, 1f)] private float startHealth = 1f;
-    [SerializeField, Min(1f)] private float underweightKg = 35f;
-    [SerializeField, Min(1f)] private float marketWeightKg = 90f;
-    [SerializeField, Min(1f)] private float obeseKg = 120f;
-    [Tooltip("Health loss per minute per 10 kg above obeseKg (heart strain, legs give out).")]
-    [SerializeField] private float obesityHealthPer10KgPerMinute = 0.05f;
-    [SerializeField, Min(1f)] private float maxWeightKg = 180f;
-    [Tooltip("Health loss per minute while underweight.")]
-    [SerializeField] private float underweightHealthPerMinute = 0.08f;
-
-    [Header("Thresholds for visible conditions")]
-    [SerializeField, Range(0f, 1f)] private float sickHealthThreshold = 0.4f;
+    private PenSimulationConfig cfg;
+    private PigBalanceConfig bal;
+    private PenSimulationConfig Cfg => cfg != null ? cfg : (cfg = GameConfig.Instance.PenSimulation);
+    private PigBalanceConfig Bal => bal != null ? bal : (bal = GameConfig.Instance.PigBalance);
+    private static PigBalanceConfig SharedBalance => GameConfig.Instance.PigBalance;
 
     [Header("Debug (isolated testing)")]
     [Tooltip("If no IPen is on this GameObject, create an internal stand-in pen so the simulation can be tested alone.")]
     [SerializeField] private bool useStandInPenIfMissing = true;
     [SerializeField, Min(1)] private int standInCapacity = 8;
-    [Tooltip("Shift+F5 add pig, Shift+F6 cycle feed, Shift+F7 overlay, Shift+F8 +50 current feed, Shift+F9 kill feed stock, Shift+F10 sim speed x10.")]
+    [Tooltip("Shift+F5 add pig, Shift+F6 GrowMax dose, Shift+F7 overlay, Shift+F8 +50 current feed, Shift+F9 kill feed stock, Shift+F10 sim speed x10.")]
     [SerializeField] private bool enableDebugKeys = false;
     [SerializeField] private bool showDebugOverlay = false;
     [SerializeField] private bool logEvents = true;
@@ -175,22 +98,68 @@ public class PenSimulation : MonoBehaviour
 
     public IPen Pen => pen;
     public bool FeedShortage { get; private set; }
-    /// <summary>How many pigs went without a ration at the last feeding.</summary>
+    /// <summary>How many living pigs are starving right now (not fed within fedDuration).</summary>
     public int UnfedAtLastFeeding { get; private set; }
-    /// <summary>Feed units needed per feeding at the current headcount.</summary>
-    public int RationsNeededPerFeeding => CountAlive() * rationsPerPig;
-    /// <summary>Seconds between feedings (read-only tunable, for the inspector).</summary>
-    public float FeedingInterval => Mathf.Max(0.05f, feedingInterval);
-    /// <summary>Per-minute effects of a feed (read-only tunable, for the inspector).</summary>
-    public FeedProfile GetFeedProfile(FeedType feed) => Profile(feed);
-    /// <summary>Seconds until the next feeding.</summary>
-    public float SecondsToNextFeeding => Mathf.Max(0f, feedingInterval - feedTimer);
+    /// <summary>Feed units one click on Feed costs right now (hungry pigs x rations).</summary>
+    public int RationsNeededPerFeeding => HungryCount * Cfg.rationsPerPig;
+    /// <summary>Seconds one feeding lasts (manual feeding; used for per-minute consumption estimates).</summary>
+    public float FeedingInterval => Mathf.Max(5f, Cfg.fedDuration);
+    /// <summary>Living pigs that can be fed now (less than hungryAtShareLeft of their ration left).</summary>
+    public int HungryCount
+    {
+        get
+        {
+            if (pen == null) return 0;
+            int n = 0;
+            foreach (var p in pen.Pigs) if (p != null && p.Alive && IsHungry(GetState(p))) n++;
+            return n;
+        }
+    }
+    /// <summary>Living pigs that are starving right now.</summary>
+    public int StarvingCount
+    {
+        get
+        {
+            if (pen == null) return 0;
+            int n = 0;
+            foreach (var p in pen.Pigs) if (p != null && p.Alive && IsStarving(GetState(p))) n++;
+            return n;
+        }
+    }
+    /// <summary>Seconds until the first living pig starts starving (0 = someone already starves, or no pigs).</summary>
+    public float SecondsToNextFeeding
+    {
+        get
+        {
+            if (pen == null) return 0f;
+            float best = float.MaxValue;
+            foreach (var p in pen.Pigs)
+                if (p != null && p.Alive) best = Mathf.Min(best, GetState(p).LastFedTime + Cfg.fedDuration - simTime);
+            return best == float.MaxValue ? 0f : Mathf.Max(0f, best);
+        }
+    }
     /// <summary>True when the stock of the current feed will not cover the next feeding (warn the player before pigs starve).
     /// False without Services.Resources.</summary>
     public bool StockLowForNextFeeding =>
         pen != null && Services.Resources != null && RationsNeededPerFeeding > 0 &&
-        Services.Resources.Get(ToResource(pen.Feed)) < RationsNeededPerFeeding;
-    public float MarketWeightKg => marketWeightKg;
+        Services.Resources.Get(ResourceType.FeedStandard) < CountAlive() * Cfg.rationsPerPig;
+    /// <summary>Market weight of this pen: the pen's Auto-ship weight (per-pen stepper), else PigBalance.marketKg.
+    /// Ring, panel classes, Auto-ship and MarketReady all use this one value.</summary>
+    public float MarketWeightKg => MarketWeightOf(pen);
+    /// <summary>Seconds one GrowMax dose lasts (game time).</summary>
+    public float GrowMaxDoseSeconds => Cfg.growMaxDoseSeconds;
+
+    /// <summary>Market weight of a pen (per-pen Auto-ship weight, else PigBalance.marketKg).</summary>
+    public static float MarketWeightOf(IPen pen) => pen is global::Pen p ? p.AutoShipWeightKg : SharedBalance.marketKg;
+
+    /// <summary>The simulation that holds this pig (null when none).</summary>
+    public static PenSimulation FindSimOf(LongPigData pig)
+    {
+        if (pig == null) return null;
+        foreach (var sim in active)
+            if (sim != null && sim.states.ContainsKey(pig)) return sim;
+        return null;
+    }
 
     // ------------------------------------------------------------------ State
 
@@ -204,6 +173,7 @@ public class PenSimulation : MonoBehaviour
         public float PendingStress;         // stress from being bitten this tick
         public bool HitThisTick;
         public Condition LastCondition;
+        public float GrowMaxUntil = -1f;    // simTime until which the GrowMax dose works (UI 1.0)
     }
 
     private IPen pen;
@@ -212,14 +182,25 @@ public class PenSimulation : MonoBehaviour
     private readonly List<LongPigData> dead = new List<LongPigData>();
     private readonly List<LongPigData> notify = new List<LongPigData>();
     private float tickTimer;
-    private float feedTimer;
+    private float starveCheckTimer;
+    private bool hungryBannerShown;
     private float simTime;          // local clock in game seconds (respects Time.timeScale)
     private float debugSpeed = 1f;
     private bool warnedNoResources;
     private bool stockLow;
+    private static bool outOfFeedRaised;   // LPGameEvents.OutOfFeed once per empty period (all pens)
     private int debugNextId = 9000;
+    private bool? freeFeedOverride;     // Shift+F9 toggle (never written back to the config asset)
+    private bool FreeFeedWithoutResources => freeFeedOverride ?? Cfg.freeFeedWithoutResources;
 
     // ------------------------------------------------------------------ Unity
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        active.Clear();
+        outOfFeedRaised = false;
+    }
 
     private void OnEnable()
     {
@@ -260,17 +241,16 @@ public class PenSimulation : MonoBehaviour
 
         // Clamped: an interval of 0 (Inspector / JSON) must never spin these loops forever. The step cap keeps a long
         // hitch from running hundreds of feedings in one frame.
-        float fi = Mathf.Max(0.05f, feedingInterval);
-        float ti = Mathf.Max(0.05f, tickInterval);
+        float ti = Mathf.Max(0.05f, Cfg.tickInterval);
 
-        feedTimer += dt;
-        int guard = 0;
-        while (feedTimer >= fi && guard++ < 8)
+        // Manual feeding: nothing is eaten here. Once a second the starving count is refreshed (FeedShortage, banner).
+        starveCheckTimer += dt;
+        if (starveCheckTimer >= 1f)
         {
-            feedTimer -= fi;
-            Feed();
+            starveCheckTimer = 0f;
+            UpdateStarving();
         }
-        if (feedTimer >= fi) feedTimer %= fi;
+        int guard = 0;
 
         tickTimer += dt;
         guard = 0;
@@ -280,6 +260,10 @@ public class PenSimulation : MonoBehaviour
             Tick(ti / 60f);
         }
         if (tickTimer >= ti) tickTimer %= ti;
+
+        // "Out of feed" period ends as soon as Feed is back in stock.
+        if (outOfFeedRaised && Services.Resources != null && Services.Resources.Get(ResourceType.FeedStandard) > 0)
+            outOfFeedRaised = false;
 
         bool low = StockLowForNextFeeding;
         if (low != stockLow)
@@ -296,101 +280,90 @@ public class PenSimulation : MonoBehaviour
     public Condition GetCondition(LongPigData pig)
     {
         if (pig == null || !pig.Alive) return Condition.None;
+        PenSimulationConfig k = Cfg;
+        PigBalanceConfig b = Bal;
         Condition c = Condition.None;
         PigState s = GetState(pig);
         if (IsStarving(s)) c |= Condition.Starving;
-        if (pig.Weight < underweightKg || s.CheapMinutes >= malnourishedAfterMinutes) c |= Condition.Underweight;
-        if (pig.Weight > obeseKg) c |= Condition.Obese;
-        if (pig.Health < sickHealthThreshold) c |= Condition.Sick;
-        if (simTime - s.LastInjuryTime < injuredDisplaySeconds) c |= Condition.Injured;
-        if (pig.Stress >= fightStressThreshold) c |= Condition.Agitated;
-        if (pig.Weight >= marketWeightKg) c |= Condition.MarketReady;
+        if (pig.Weight < b.underweightKg || s.CheapMinutes >= k.malnourishedAfterMinutes) c |= Condition.Underweight;
+        if (pig.Weight > b.obeseKg) c |= Condition.Obese;
+        if (pig.Health < b.sickHealthThreshold) c |= Condition.Sick;
+        if (simTime - s.LastInjuryTime < k.injuredDisplaySeconds) c |= Condition.Injured;
+        if (pig.Stress >= k.fightStressThreshold) c |= Condition.Agitated;
+        if (pig.Weight >= MarketWeightKg) c |= Condition.MarketReady;
         return c;
     }
 
-    public bool IsMarketReady(LongPigData pig) => pig != null && pig.Alive && pig.Weight >= marketWeightKg;
+    public bool IsMarketReady(LongPigData pig) => pig != null && pig.Alive && pig.Weight >= MarketWeightKg;
 
     // ------------------------------------------------------------------ Simulation
 
-    /// <summary>
-    /// The chosen feed is gone but another one is in stock: the troughs get whatever is on hand, so a broke farm
-    /// does not starve its units next to 60 sacks of Filler Mix. Marbles says so; the player can switch back any time.
-    /// </summary>
-    private void SwitchFeedIfOut(IResources res)
-    {
-        if (res == null || res.Get(ToResource(pen.Feed)) > 0) return;
-        FeedType best = pen.Feed;
-        int bestStock = 0;
-        foreach (FeedType f in new[] { FeedType.Standard, FeedType.Cheap, FeedType.GrowMax })
-        {
-            int stock = res.Get(ToResource(f));
-            if (stock > bestStock) { best = f; bestStock = stock; }
-        }
-        if (best == pen.Feed || bestStock <= 0) return;
+    // UI 1.0 (plan 2.2): the old "ran out -> switch feed" fallback is gone. Pens only ever eat Feed (FeedType.Standard);
+    // when it runs out they starve, LPGameEvents.OutOfFeed is raised once and the player has to buy more.
 
-        FeedType old = pen.Feed;
-        pen.Feed = best;
-        if (logEvents) Debug.Log($"[PenSimulation] {name}: {old} ran out, switched to {best} ({bestStock} in stock).", this);
-        if (MarblesUI.Instance != null)
+    /// <summary>Feed button (manual feeding, team decision 2026-12-17): every hungry living pig gets one ration of Feed from
+    /// stock, the hungriest first, as far as the stock goes. Returns how many were fed. Banners "NO FEED" when nothing was
+    /// in stock (and raises LPGameEvents.OutOfFeed once per empty period).</summary>
+    public int FeedAll()
+    {
+        if (pen == null) return 0;
+        SyncStates();
+        scratch.Clear();
+        foreach (var p in pen.Pigs) if (p != null && p.Alive && IsHungry(GetState(p))) scratch.Add(p);
+        int rationsPerPig = Cfg.rationsPerPig;
+        if (scratch.Count == 0 || rationsPerPig <= 0) return 0;
+        scratch.Sort((x, y) => GetState(x).LastFedTime.CompareTo(GetState(y).LastFedTime)); // longest unfed first
+
+        IResources res = Services.Resources;
+        var rm = res as ResourceManager;
+        int fed = 0;
+        foreach (var pig in scratch)
         {
-            int act = Mathf.Clamp(GameState.Act, 1, 3);
-            string feedName = FeedName(best);
-            MarblesUI.Instance.Say(act == 1
-                ? $"The {FeedName(old)} ran out, so I topped up the troughs with {feedName}. Nobody goes hungry on my watch!"
-                : act == 2
-                    ? $"{FeedName(old)} depleted. Rations substituted with {feedName}. Change it in the pen panel."
-                    : $"{FeedName(old).ToUpperInvariant()} GONE. {feedName.ToUpperInvariant()} DEPLOYED. EAT.",
-                MarblesPriority.Important);
+            bool paid;
+            if (res == null)
+            {
+                if (!warnedNoResources)
+                {
+                    warnedNoResources = true;
+                    Debug.LogWarning($"[PenSimulation] Services.Resources is null. " +
+                                     (FreeFeedWithoutResources ? "Feeding for free (test mode)." : "Pigs will starve."), this);
+                }
+                paid = FreeFeedWithoutResources;
+            }
+            else if (rm != null) paid = rm.TrySpendSilent(ResourceType.FeedStandard, rationsPerPig);
+            else paid = res.Get(ResourceType.FeedStandard) >= rationsPerPig && res.TrySpend(ResourceType.FeedStandard, rationsPerPig);
+            if (!paid) break;
+            GetState(pig).LastFedTime = simTime;
+            fed++;
         }
+
+        if (fed == 0)
+        {
+            LPUI.Banner("NO FEED", LPBannerKind.Bad);
+            if (!outOfFeedRaised) { outOfFeedRaised = true; LPGameEvents.RaiseOutOfFeed(); }
+            return 0;
+        }
+        if (logEvents) Debug.Log($"[PenSimulation] {name}: fed {fed}/{scratch.Count}.", this);
+        hungryBannerShown = false;
+        UpdateStarving();
+        RaiseConditionChanges();
+        return fed;
     }
 
-    private static string FeedName(FeedType f) =>
-        f == FeedType.Cheap ? "Filler Mix" : f == FeedType.GrowMax ? "GrowMax" : "Harvest Blend";
-
-    private void Feed()
+    /// <summary>Refreshes FeedShortage from the starving count; banners once when this pen starts starving.</summary>
+    private void UpdateStarving()
     {
         SyncStates();
-        int alive = CountAlive();
-        if (alive == 0 || rationsPerPig <= 0)
+        int starving = StarvingCount;
+        SetShortage(starving > 0, starving);
+        if (starving > 0 && !hungryBannerShown)
         {
-            SetShortage(false, 0);
-            return;
+            hungryBannerShown = true;
+            var bld = GetComponent<Building>();
+            LPUI.Banner(((bld != null ? InspectorNames.Of(bld) : "A pen") + " is starving - feed it").ToUpperInvariant(), LPBannerKind.Bad);
         }
-
-        int fedCount = alive;
-        IResources res = Services.Resources;
-        if (res == null)
-        {
-            if (!warnedNoResources)
-            {
-                warnedNoResources = true;
-                Debug.LogWarning($"[PenSimulation] Services.Resources is null. " +
-                                 (freeFeedWithoutResources ? "Feeding for free (test mode)." : "Pigs will starve."), this);
-            }
-            if (!freeFeedWithoutResources) fedCount = 0;
-        }
-        else
-        {
-            SwitchFeedIfOut(res);
-            ResourceType feedRes = ToResource(pen.Feed);
-            int needed = alive * rationsPerPig;
-            if (!res.TrySpend(feedRes, needed))
-            {
-                // Not enough for everyone: spend what is there, the rest go without.
-                fedCount = Mathf.Clamp(res.Get(feedRes) / rationsPerPig, 0, alive);
-                if (fedCount > 0 && !res.TrySpend(feedRes, fedCount * rationsPerPig)) fedCount = 0;
-            }
-        }
-
-        // The dominant (heaviest) pigs get to the trough first; the weak lose out.
-        scratch.Clear();
-        foreach (var p in pen.Pigs) if (p != null && p.Alive) scratch.Add(p);
-        scratch.Sort((a, b) => b.Weight.CompareTo(a.Weight));
-        for (int i = 0; i < fedCount && i < scratch.Count; i++)
-            GetState(scratch[i]).LastFedTime = simTime;
-
-        SetShortage(fedCount < alive, alive - fedCount);
-        RaiseConditionChanges();
+        else if (starving == 0) hungryBannerShown = false;
+        if (starving > 0) RaiseConditionChanges();
     }
 
     private void Tick(float minutes)
@@ -399,14 +372,19 @@ public class PenSimulation : MonoBehaviour
         int alive = CountAlive();
         if (alive == 0) return;
 
+        PenSimulationConfig k = Cfg;
+        PigBalanceConfig b = Bal;
+        float comfortableOccupancy = k.comfortableOccupancy, crushOccupancy = k.crushOccupancy;
+        float fightStressThreshold = k.fightStressThreshold;
         int capacity = Mathf.Max(1, pen.Capacity);
         float occupancy = (float)alive / capacity;   // may exceed 1 when the pen is overstocked
         float crowding = comfortableOccupancy >= 1f ? 0f
-            : Mathf.Clamp((occupancy - comfortableOccupancy) / (1f - comfortableOccupancy), 0f, maxCrowdingFactor);
-        float crushSpan = crushFullOccupancy - crushOccupancy;
+            : Mathf.Clamp((occupancy - comfortableOccupancy) / (1f - comfortableOccupancy), 0f, k.maxCrowdingFactor);
+        float crushSpan = k.crushFullOccupancy - crushOccupancy;
         float crush = crushSpan <= 0f ? (occupancy > crushOccupancy ? 1f : 0f)
             : Mathf.Clamp01((occupancy - crushOccupancy) / crushSpan);
-        FeedProfile profile = Profile(pen.Feed);
+        FeedGrowthProfile feedProfile = Feeds.Get(FeedType.Standard).profile;
+        FeedGrowthProfile growMaxProfile = Feeds.Get(FeedType.GrowMax).profile;
 
         // Pass 1: fights. Agitated pigs bite the lightest calm pen-mate; the weak suffer from the strong.
         scratch.Clear();
@@ -424,16 +402,16 @@ public class PenSimulation : MonoBehaviour
             foreach (var pig in scratch)
             {
                 if (pig.Stress <= fightStressThreshold) continue;
-                float damage = fightHealthPerMinute * (pig.Stress - fightStressThreshold) / (1f - fightStressThreshold);
+                float damage = k.fightHealthPerMinute * (pig.Stress - fightStressThreshold) / (1f - fightStressThreshold);
                 PigState own = GetState(pig);
                 LongPigData victim = FindVictim(pig);
                 if (victim != null)
                 {
                     PigState vs = GetState(victim);
-                    vs.PendingDamage += damage * fightVictimShare;
-                    vs.PendingStress += victimStressPerMinute;
+                    vs.PendingDamage += damage * k.fightVictimShare;
+                    vs.PendingStress += k.victimStressPerMinute;
                     vs.HitThisTick = true;
-                    own.PendingDamage += damage * (1f - fightVictimShare);
+                    own.PendingDamage += damage * (1f - k.fightVictimShare);
                 }
                 else own.PendingDamage += damage;   // everyone is agitated: a brawl
                 own.HitThisTick = true;
@@ -451,39 +429,40 @@ public class PenSimulation : MonoBehaviour
             bool starving = IsStarving(s);
             if (starving)
             {
-                dWeight = -starvingWeightLossPerMinute;
-                dHealth = starvingHealthPerMinute;
-                dStress = starvingStressPerMinute;
+                dWeight = -k.starvingWeightLossPerMinute;
+                dHealth = k.starvingHealthPerMinute;
+                dStress = k.starvingStressPerMinute;
             }
             else
             {
+                // A GrowMax dose replaces the Feed profile while it lasts (the pig still needs its Feed ration).
+                FeedGrowthProfile profile = s.GrowMaxUntil > simTime ? growMaxProfile : feedProfile;
                 dWeight = profile.weightGainPerMinute;
                 dHealth = profile.healthPerMinute;
                 dStress = profile.stressPerMinute;
             }
 
-            // Malnutrition counter: only rises while actually eating the filler.
-            if (!starving && pen.Feed == FeedType.Cheap) s.CheapMinutes += minutes;
-            else s.CheapMinutes = Mathf.Max(0f, s.CheapMinutes - malnutritionRecoveryPerMinute * minutes);
+            // Malnutrition counter (Filler is gone, so it only recovers; kept for old saves / debug pigs).
+            s.CheapMinutes = Mathf.Max(0f, s.CheapMinutes - k.malnutritionRecoveryPerMinute * minutes);
 
             // Density
-            if (crowding > 0f) dStress += crowdingStressPerMinute * crowding;
-            else dStress -= spaceReliefPerMinute;
+            if (crowding > 0f) dStress += k.crowdingStressPerMinute * crowding;
+            else dStress -= k.spaceReliefPerMinute;
 
             bool injured = s.HitThisTick;
-            if (crush > 0f) { dHealth -= crushHealthPerMinute * crush; injured = true; }
+            if (crush > 0f) { dHealth -= k.crushHealthPerMinute * crush; injured = true; }
 
             dHealth -= s.PendingDamage;
             dStress += s.PendingStress;
 
             // Body condition
-            if (pig.Weight > obeseKg) dHealth -= obesityHealthPer10KgPerMinute * (pig.Weight - obeseKg) / 10f;
-            if (pig.Weight < underweightKg) dHealth -= underweightHealthPerMinute;
+            if (pig.Weight > b.obeseKg) dHealth -= k.obesityHealthPer10KgPerMinute * (pig.Weight - b.obeseKg) / 10f;
+            if (pig.Weight < b.underweightKg) dHealth -= k.underweightHealthPerMinute;
 
-            pig.Weight = Mathf.Clamp(pig.Weight + dWeight * minutes, 1f, maxWeightKg);
+            pig.Weight = Mathf.Clamp(pig.Weight + dWeight * minutes, 1f, b.maxWeightKg);
             pig.Health = Mathf.Clamp01(pig.Health + dHealth * minutes);
 
-            float floor = Mathf.Min(confinementStressFloorMax, confinementStressFloorPerMinute * s.TimeInPen / 60f);
+            float floor = Mathf.Min(k.confinementStressFloorMax, k.confinementStressFloorPerMinute * s.TimeInPen / 60f);
             pig.Stress = Mathf.Clamp(pig.Stress + dStress * minutes, floor, 1f);
 
             if (injured) s.LastInjuryTime = simTime;
@@ -500,7 +479,7 @@ public class PenSimulation : MonoBehaviour
         LongPigData best = null;
         foreach (var p in scratch)
         {
-            if (p == aggressor || p.Stress > fightStressThreshold) continue;
+            if (p == aggressor || p.Stress > Cfg.fightStressThreshold) continue;
             if (best == null || p.Weight < best.Weight) best = p;
         }
         return best;
@@ -544,8 +523,8 @@ public class PenSimulation : MonoBehaviour
         PigState s = GetState(pig);
         Condition c = Condition.None;
         if (IsStarving(s)) c |= Condition.Starving;
-        if (pig.Weight > obeseKg) c |= Condition.Obese;
-        if (pig.Weight < underweightKg) c |= Condition.Underweight;
+        if (pig.Weight > Bal.obeseKg) c |= Condition.Obese;
+        if (pig.Weight < Bal.underweightKg) c |= Condition.Underweight;
         if (simTime - s.LastInjuryTime < 1f) c |= Condition.Injured;
         return c == Condition.None ? Condition.Sick : c;
     }
@@ -563,6 +542,128 @@ public class PenSimulation : MonoBehaviour
         FeedShortageChanged?.Invoke(shortage);
     }
 
+    // ------------------------------------------------------------------ GrowMax dose (UI 1.0, plan 2.2)
+
+    /// <summary>True while this pig's GrowMax dose works.</summary>
+    public bool IsOnGrowMax(LongPigData pig)
+    {
+        if (pig == null || !pig.Alive || !states.TryGetValue(pig, out var s)) return false;
+        return s.GrowMaxUntil > simTime;
+    }
+
+    /// <summary>Seconds of the pig's GrowMax dose left (0 when not dosed).</summary>
+    public float GrowMaxSecondsLeft(LongPigData pig)
+    {
+        if (pig == null || !states.TryGetValue(pig, out var s)) return 0f;
+        return Mathf.Max(0f, s.GrowMaxUntil - simTime);
+    }
+
+    /// <summary>Living pigs currently under a GrowMax dose.</summary>
+    public int GrowMaxActiveCount
+    {
+        get
+        {
+            if (pen == null) return 0;
+            int n = 0;
+            foreach (var p in pen.Pigs) if (IsOnGrowMax(p)) n++;
+            return n;
+        }
+    }
+
+    /// <summary>Living pigs that would take a dose right now (not already under GrowMax) = doses one click needs.</summary>
+    public int GrowMaxCandidates
+    {
+        get
+        {
+            if (pen == null) return 0;
+            int n = 0;
+            foreach (var p in pen.Pigs) if (p != null && p.Alive && !IsOnGrowMax(p)) n++;
+            return n;
+        }
+    }
+
+    /// <summary>
+    /// Gives one GrowMax dose to every living pig not already under GrowMax, lightest first, one FeedGrowMax unit each
+    /// (silent spend). Stock short: as many as possible. Returns the doses given. 0 stock (and someone to dose): banner
+    /// "NO GROWMAX". Raises <see cref="LPGameEvents.GrowMaxDosed"/> when at least one dose was given.
+    /// </summary>
+    public int DoseGrowMax()
+    {
+        if (pen == null) return 0;
+        SyncStates();
+        var candidates = new List<LongPigData>();
+        foreach (var p in pen.Pigs) if (p != null && p.Alive && !IsOnGrowMax(p)) candidates.Add(p);
+        if (candidates.Count == 0) return 0;
+        candidates.Sort((a, b) => a.Weight.CompareTo(b.Weight));
+
+        IResources res = Services.Resources;
+        var rm = res as ResourceManager;
+        int given = 0;
+        foreach (var pig in candidates)
+        {
+            bool paid;
+            if (res == null) paid = FreeFeedWithoutResources;           // isolated testing
+            else if (rm != null) paid = rm.TrySpendSilent(ResourceType.FeedGrowMax, 1);
+            else paid = res.Get(ResourceType.FeedGrowMax) > 0 && res.TrySpend(ResourceType.FeedGrowMax, 1);
+            if (!paid) break;
+            GetState(pig).GrowMaxUntil = simTime + Cfg.growMaxDoseSeconds;
+            given++;
+        }
+
+        if (given == 0)
+        {
+            LPUI.Banner("NO GROWMAX", LPBannerKind.Bad);
+            return 0;
+        }
+        if (logEvents) Debug.Log($"[PenSimulation] {name}: GrowMax dosed {given}/{candidates.Count}.", this);
+        LPGameEvents.RaiseGrowMaxDosed(pen as global::Pen, given);
+        RaiseConditionChanges();
+        return given;
+    }
+
+    // ------------------------------------------------------------------ Classification (UI 1.0 Pen panel, plan 1.6)
+
+    /// <summary>Class of a pig of this pen (rules on <see cref="PigClass"/>). Call for living pigs only.</summary>
+    public PigClass ClassOf(LongPigData pig)
+    {
+        Condition c = GetCondition(pig);
+        if ((c & (Condition.Sick | Condition.Injured)) != 0) return PigClass.IllInjured;
+        if ((c & (Condition.Starving | Condition.Underweight)) != 0) return PigClass.Starved;
+        if (pig.Weight < Bal.minSlaughterKg) return PigClass.Lightweight;
+        if (pig.Weight < MarketWeightKg) return PigClass.Midweight;
+        return PigClass.Fat;
+    }
+
+    /// <summary>
+    /// Class of any pig. Uses the simulation that holds it (starving / injured / malnourished are sim state); a pig in no
+    /// simulation is classed from its raw data (health, weight).
+    /// </summary>
+    public static PigClass Classify(LongPigData pig)
+    {
+        if (pig == null) return PigClass.Midweight;
+        PenSimulation sim = FindSimOf(pig);
+        if (sim != null) return sim.ClassOf(pig);
+        PigBalanceConfig b = SharedBalance;
+        if (pig.Health < b.sickHealthThreshold) return PigClass.IllInjured;
+        if (pig.Weight < b.underweightKg) return PigClass.Starved;
+        if (pig.Weight < b.minSlaughterKg) return PigClass.Lightweight;
+        return pig.Weight < MarketWeightOf(global::Pen.FindPenOf(pig)) ? PigClass.Midweight : PigClass.Fat;
+    }
+
+    /// <summary>Counts the living pigs of this pen per class into <paramref name="five"/> (index = (int)PigClass, cleared first).</summary>
+    public void CountClasses(int[] five)
+    {
+        if (five == null) return;
+        for (int i = 0; i < five.Length; i++) five[i] = 0;
+        if (pen == null) return;
+        foreach (var p in pen.Pigs)
+        {
+            if (p == null || !p.Alive) continue;
+            int k = (int)ClassOf(p);
+            if (k < five.Length) five[k]++;
+        }
+    }
+
     // ------------------------------------------------------------------ Helpers
 
     private void SyncStates()
@@ -575,10 +676,10 @@ public class PenSimulation : MonoBehaviour
             scratch.Add(p);
             if (!states.ContainsKey(p))
             {
-                if (p.Weight <= 0f) p.Weight = startWeight;
-                if (p.Alive && p.Health <= 0f) p.Health = startHealth;
+                if (p.Weight <= 0f) p.Weight = Bal.startWeightKg;
+                if (p.Alive && p.Health <= 0f) p.Health = Bal.startHealth;
                 p.Stress = Mathf.Clamp01(p.Stress);
-                states[p] = new PigState { LastFedTime = simTime };
+                states[p] = new PigState { LastFedTime = NewPigFedTime };
             }
         }
         if (states.Count > scratch.Count)
@@ -594,13 +695,17 @@ public class PenSimulation : MonoBehaviour
     {
         if (!states.TryGetValue(pig, out var s))
         {
-            s = new PigState { LastFedTime = simTime };
+            s = new PigState { LastFedTime = NewPigFedTime };
             states[pig] = s;
         }
         return s;
     }
 
-    private bool IsStarving(PigState s) => simTime - s.LastFedTime > feedingInterval * starvingGraceFactor;
+    /// <summary>New long pigs arrive hungry (feedable at once) but not starving yet.</summary>
+    private float NewPigFedTime => simTime - Cfg.fedDuration * (1f - Cfg.hungryAtShareLeft) - 0.01f;
+
+    private bool IsStarving(PigState s) => simTime - s.LastFedTime > Cfg.fedDuration;
+    private bool IsHungry(PigState s) => simTime - s.LastFedTime > Cfg.fedDuration * (1f - Cfg.hungryAtShareLeft);
 
     private int CountAlive()
     {
@@ -610,25 +715,9 @@ public class PenSimulation : MonoBehaviour
         return n;
     }
 
-    private FeedProfile Profile(FeedType feed)
-    {
-        switch (feed)
-        {
-            case FeedType.Cheap: return cheapFeed;
-            case FeedType.GrowMax: return growMaxFeed;
-            default: return standardFeed;
-        }
-    }
+    private static FeedCatalog Feeds => GameConfig.Instance.Feeds;
 
-    public static ResourceType ToResource(FeedType feed)
-    {
-        switch (feed)
-        {
-            case FeedType.Cheap: return ResourceType.FeedCheap;
-            case FeedType.GrowMax: return ResourceType.FeedGrowMax;
-            default: return ResourceType.FeedStandard;
-        }
-    }
+    public static ResourceType ToResource(FeedType feed) => Feeds.Get(feed).resource;
 
     private IPen FindPen()
     {
@@ -649,14 +738,14 @@ public class PenSimulation : MonoBehaviour
 
         if (kb.f5Key.wasPressedThisFrame)
         {
-            var pig = new LongPigData { Id = debugNextId++, Name = "Test " + debugNextId, Weight = startWeight, Health = startHealth, Stress = 0f };
+            var pig = new LongPigData { Id = debugNextId++, Name = "Test " + debugNextId, Weight = Bal.startWeightKg, Health = Bal.startHealth, Stress = 0f };
             bool ok = pen.TryAddPig(pig);
             Debug.Log($"[PenSimulation] Debug add pig: {(ok ? "added" : "pen full")} ({CountAlive()}/{pen.Capacity}).", this);
         }
         if (kb.f6Key.wasPressedThisFrame)
         {
-            pen.Feed = (FeedType)(((int)pen.Feed + 1) % 3);
-            Debug.Log($"[PenSimulation] Debug feed type: {pen.Feed}.", this);
+            int n = DoseGrowMax();
+            Debug.Log($"[PenSimulation] Debug GrowMax dose: {n}.", this);
         }
         if (kb.f7Key.wasPressedThisFrame) showDebugOverlay = !showDebugOverlay;
         if (kb.f8Key.wasPressedThisFrame && Services.Resources != null)
@@ -671,8 +760,8 @@ public class PenSimulation : MonoBehaviour
                 var r = ToResource(pen.Feed);
                 Services.Resources.TrySpend(r, Services.Resources.Get(r));
             }
-            else freeFeedWithoutResources = !freeFeedWithoutResources;
-            Debug.Log($"[PenSimulation] Debug feed stock emptied (free feed without resources: {freeFeedWithoutResources}).", this);
+            else freeFeedOverride = !FreeFeedWithoutResources;
+            Debug.Log($"[PenSimulation] Debug feed stock emptied (free feed without resources: {FreeFeedWithoutResources}).", this);
         }
         if (kb.f10Key.wasPressedThisFrame)
         {

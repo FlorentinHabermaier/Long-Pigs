@@ -6,14 +6,14 @@ using UnityEngine;
 
 /// <summary>
 /// Command line build of the macOS player:
-///   Unity -batchmode -quit -projectPath "/Users/florentin/Desktop/Long Pigs" -executeMethod LongPigsBuild.BuildMac -logFile -
+///   Unity -batchmode -quit -projectPath <project> -executeMethod LongPigsBuild.BuildMac -logFile -
 /// Exits with code 0 on success and 1 on failure (batch mode), so scripts can check the result.
 /// Run the result headless with:  LongPigs.app/Contents/MacOS/LongPigs -longpigsAutoplay -timescale 10 -logFile -
 /// </summary>
 public static class LongPigsBuild
 {
     public const string ScenePath = "Assets/Scenes/Game.unity";
-    public const string OutputPath = "/Users/florentin/Desktop/Long Pigs/Builds/LongPigs.app";
+    public const string OutputPath = "Builds/LongPigs.app"; // relative to the project folder
 
     [MenuItem("Long Pigs/Build macOS (development)")]
     public static void BuildMac()
