@@ -8,6 +8,9 @@ public class DepthOfFieldController : MonoBehaviour
     public UnityEngine.Rendering.Volume postProcessingVolume; // Post-Processing Volume
     private UnityEngine.Rendering.Universal.DepthOfField depthOfField;
 
+    public int rayCount = 5; // Anzahl der Strahlen
+    public float raySpreadAngle = 5f; // Winkel, um den die Strahlen verteilt werden
+
     void Start()
     {
         // Zugriff auf den Tiefenschärfe-Effekt im Post-Processing Volume
@@ -26,15 +29,33 @@ public class DepthOfFieldController : MonoBehaviour
     private void UpdateFocusDistance()
     {
         if (mainCamera == null || depthOfField == null) return;
-        Ray ray = new Ray(mainCamera.transform.position, mainCamera.transform.forward);
-        if (Physics.Raycast(ray, out RaycastHit hit, maxFocusDistance, groundLayer))
+
+        float totalDistance = 0f;
+        int hitCount = 0;
+
+        // Strahlen um das Zentrum werfen
+        for (int i = 0; i < rayCount; i++)
         {
-            float focusDistance = hit.distance;
+            float angle = (i - (rayCount - 1) / 2f) * raySpreadAngle;
+            Quaternion rotation = Quaternion.Euler(0, angle, 0);
+            Vector3 direction = rotation * mainCamera.transform.forward;
+
+            Ray ray = new Ray(mainCamera.transform.position, direction);
+            if (Physics.Raycast(ray, out RaycastHit hit, maxFocusDistance, groundLayer))
+            {
+                totalDistance += hit.distance;
+                hitCount++;
+            }
+        }
+
+        if (hitCount > 0)
+        {
+            float averageDistance = totalDistance / hitCount;
 
             // Fokusdistanz anpassen
             if (depthOfField != null)
             {
-                depthOfField.focusDistance.value = focusDistance;
+                depthOfField.focusDistance.value = averageDistance;
             }
         }
     }
